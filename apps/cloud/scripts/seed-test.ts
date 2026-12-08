@@ -1,19 +1,19 @@
 /**
- * Seeds a synthetic provider credential, tool, and integration token for the
- * existing tenant — so we can curl /api/v1/chat without a dashboard.
+ * Seeds a provider credential, a tool and a Development key for the first
+ * organization, then publishes the draft to Development, so you can curl
+ * /embed/v1/chat without the console.
  *
  * Usage:
  *   pnpm --filter @aivoy/cloud exec tsx scripts/seed-test.ts <provider-api-key>
  *
  * Provider/model are configurable via env: SEED_PROVIDER (default grok),
- * SEED_MODEL (default grok-3-mini), SEED_BASE_URL.
+ * SEED_MODEL (default grok-3-mini), SEED_BASE_URL, SEED_ORIGIN, SEED_WEBHOOK,
+ * SEED_ORGANIZATION_ID.
  */
-import { loadEnvFiles } from '@aivoy/config';
-
-loadEnvFiles();
-import { eq } from 'drizzle-orm';
-import { db, schema } from '../db';
-import { sealSecret, generatePublicToken } from '../lib/crypto';
+import { loadConfig, loadEnvFiles } from '@aivoy/config';
+import { createContainer } from '@aivoy/container';
+import * as svc from '../lib/services';
+import { scriptActor } from './script-actor';
 
 async function main() {
   const apiKey = process.argv[2];
@@ -21,110 +21,68 @@ async function main() {
     console.error('Usage: tsx scripts/seed-test.ts <provider-api-key>');
     process.exit(1);
   }
+  loadEnvFiles();
+  const container = createContainer<'full'>(loadConfig(), { role: 'cli' });
+  const { db, keys } = container;
 
-  const provider = (process.env.SEED_PROVIDER ?? 'grok') as
-    | 'openai'
-    | 'anthropic'
-    | 'gemini'
-    | 'grok';
+  const provider = (process.env.SEED_PROVIDER ?? 'grok') as svc.ProviderName;
   const model = process.env.SEED_MODEL ?? defaultModel(provider);
   const baseUrl = process.env.SEED_BASE_URL ?? null;
   const allowedOrigin = process.env.SEED_ORIGIN ?? 'http://localhost:5173';
   const webhookUrl = process.env.SEED_WEBHOOK ?? 'http://localhost:4111/tools/searchListings';
 
-  // Pick the first tenant in the DB.
-  const [tenant] = await db.select().from(schema.tenants).limit(1);
-  if (!tenant) {
-    console.error('No tenants exist. Sign up via the dashboard first.');
-    process.exit(1);
-  }
-
-  // Provider credential.
-  const encryptedKey = await sealSecret(apiKey);
-  const [credential] = await db
-    .insert(schema.providerCredentials)
-    .values({
-      tenantId: tenant.id,
-      provider,
-      label: `${provider} (seeded)`,
-      encryptedKey,
-      model,
-      baseUrl,
-    })
-    .returning();
-
-  // Assistant config — point at the credential.
-  await db
-    .insert(schema.assistants)
-    .values({
-      tenantId: tenant.id,
-      name: 'Aivoy',
-      greeting: 'Hi! I\'m Aivoy. How can I help today?',
-      suggestedPrompts: ['Show stays in Paris', 'Book me a hotel'],
-      providerCredentialId: credential!.id,
-    })
-    .onConflictDoUpdate({
-      target: schema.assistants.tenantId,
-      set: { providerCredentialId: credential!.id },
-    });
-
-  // Tool — searchListings webhook. (Tenant signing secret already exists.)
-  const [tool] = await db
-    .insert(schema.tools)
-    .values({
-      tenantId: tenant.id,
-      name: 'searchListings',
-      description: 'Search travel stays by city and number of guests',
-      webhookUrl,
-      inputSchema: {
-        type: 'object',
-        properties: {
-          city: { type: 'string', description: 'Destination city' },
-          guests: { type: 'number', description: 'Number of guests' },
-        },
-        required: ['city', 'guests'],
+  const actor = await scriptActor(db, process.env.SEED_ORGANIZATION_ID, 'seed-test');
+  const credentialId = await svc.createCredential(db, keys, actor, { provider, label: `${provider} (seeded)`, apiKey, model, baseUrl });
+  await svc.saveDraft(db, actor, {
+    name: 'Aivoy',
+    greeting: "Hi! I'm Aivoy. How can I help today?",
+    systemPrompt: null,
+    suggestedPrompts: ['Show stays in Paris', 'Book me a hotel'],
+    providerCredentialId: credentialId,
+    avatarUrl: null,
+    theme: {},
+  });
+  const existing = (await svc.listTools(db, actor.organizationId)).find((t) => t.name === 'searchListings');
+  const tool = {
+    name: 'searchListings',
+    description: 'Search travel stays by city and number of guests',
+    webhookUrl,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        city: { type: 'string', description: 'Destination city' },
+        guests: { type: 'number', description: 'Number of guests' },
       },
-      renderAs: 'listingCards',
-    })
-    .onConflictDoUpdate({
-      target: [schema.tools.tenantId, schema.tools.name],
-      set: { webhookUrl },
-    })
-    .returning();
+      required: ['city', 'guests'],
+    },
+    renderAs: 'listingCards',
+    enabled: true,
+  };
+  if (existing) await svc.updateTool(db, actor, existing.id, tool);
+  else await svc.createTool(db, actor, tool);
 
-  // Integration token.
-  const publicToken = await generatePublicToken();
-  const [token] = await db
-    .insert(schema.integrationTokens)
-    .values({
-      tenantId: tenant.id,
-      publicToken,
-      label: 'seeded',
-      allowedOrigins: [allowedOrigin],
-    })
-    .returning();
+  const { version } = await svc.publish(db, actor, 'development', 'Seeded by scripts/seed-test.ts');
+  const { publicToken } = await svc.createKey(db, actor, { label: 'seeded', environment: 'development', allowedOrigins: [allowedOrigin], monthlyMessageCap: null });
+  const org = await svc.getOrganization(db, actor);
 
   console.log('Seeded successfully:');
-  console.log('  tenantId        :', tenant.id);
+  console.log('  organizationId  :', actor.organizationId);
   console.log('  provider/model  :', provider, '/', model);
-  console.log('  baseUrl         :', baseUrl ?? '(provider default)');
-  console.log('  toolId          :', tool!.id);
+  console.log('  published       : development, version', version);
   console.log('  webhook         :', webhookUrl);
-  console.log('  signingSecret   :', tenant.webhookSigningSecret, '(set as AIVOY_WEBHOOK_SECRET)');
+  console.log('  signingSecret   :', org.webhookSigningSecret, '(set as AIVOY_WEBHOOK_SECRET)');
   console.log('  allowedOrigin   :', allowedOrigin);
   console.log('');
-  console.log('  PUBLIC TOKEN    :', publicToken);
+  console.log('  PUBLISHABLE KEY :', publicToken);
   console.log('');
   console.log('  Test:');
-  console.log(`    curl -N -X POST http://localhost:3000/api/v1/chat \\`);
+  console.log(`    curl -N -X POST http://localhost:3030/embed/v1/chat \\`);
   console.log(`      -H "Authorization: Bearer ${publicToken}" \\`);
   console.log(`      -H "Origin: ${allowedOrigin}" \\`);
   console.log(`      -H "Content-Type: application/json" \\`);
   console.log(`      -d '{"messages":[{"role":"user","content":"hi"}]}'`);
 
-  // Avoid console.log truncation by making sure the connection drains.
-  await new Promise((r) => setTimeout(r, 50));
-  process.exit(0);
+  await container.stop();
 }
 
 function defaultModel(p: string): string {

@@ -3,18 +3,24 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const ITEMS: { href: string; label: string; section?: string }[] = [
-  { href: '/dashboard',           label: 'Overview',    section: 'GENERAL' },
-  { href: '/dashboard/assistant', label: 'Assistant' },
-  { href: '/dashboard/providers', label: 'Providers' },
-  { href: '/dashboard/tools',     label: 'Tools' },
-  { href: '/dashboard/tokens',    label: 'Tokens',      section: 'INTEGRATION' },
+type Item = { href: string; label: string; section?: string; needs?: 'audit' | 'usage' };
+
+const ALL_ITEMS: Item[] = [
+  { href: '/dashboard',            label: 'Overview',    section: 'BUILD' },
+  { href: '/dashboard/assistant',  label: 'Assistant' },
+  { href: '/dashboard/tools',      label: 'Tools' },
+  { href: '/dashboard/providers',  label: 'Providers' },
+  { href: '/dashboard/releases',   label: 'Releases',    section: 'SHIP' },
+  { href: '/dashboard/tokens',     label: 'Keys' },
   { href: '/dashboard/playground', label: 'Playground' },
-  { href: '/dashboard/usage',     label: 'Usage' },
+  { href: '/dashboard/members',    label: 'Members',     section: 'ORGANIZATION' },
+  { href: '/dashboard/usage',      label: 'Usage',       needs: 'usage' },
+  { href: '/dashboard/audit',      label: 'Audit log',   needs: 'audit' },
 ];
 
-export function DashboardNav() {
+export function DashboardNav({ canReadAudit, canReadUsage }: { canReadAudit: boolean; canReadUsage: boolean }) {
   const pathname = usePathname();
+  const ITEMS = ALL_ITEMS.filter((i) => (i.needs === 'audit' ? canReadAudit : i.needs === 'usage' ? canReadUsage : true));
   return (
     <nav style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 1 }}>
       {ITEMS.map((item, idx) => {
@@ -22,7 +28,7 @@ export function DashboardNav() {
           item.href === '/dashboard'
             ? pathname === '/dashboard'
             : pathname?.startsWith(item.href);
-        const showHeader = item.section && (idx === 0 || ITEMS[idx - 1].section !== item.section);
+        const showHeader = !!item.section;
         return (
           <div key={item.href}>
             {showHeader && (

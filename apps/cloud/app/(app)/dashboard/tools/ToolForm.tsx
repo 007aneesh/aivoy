@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
 import { createTool, updateTool } from './actions';
 
 const BUILT_IN_RENDER_AS = ['listingCards', 'productCards', 'link'] as const;
@@ -183,9 +184,9 @@ export function ToolForm({
           try {
             if (isEdit) {
               fd.set('id', initial.id);
-              await updateTool(fd);
+              unwrap(await updateTool(fd));
             } else {
-              await createTool(fd);
+              unwrap(await createTool(fd));
             }
             onDone?.();
           } catch (e) {

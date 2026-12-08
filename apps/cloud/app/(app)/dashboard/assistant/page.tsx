@@ -1,39 +1,36 @@
-import { eq, asc } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { requireTenant } from '@/lib/auth-gate';
+import { authorize } from '@aivoy/core';
+import { ReadOnly, ReleaseBanner } from '@/components/ReleaseBanner';
 import { PageHeader, Section } from '@/components/ui';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import { getDraft, listCredentials, releaseStatus } from '@/lib/services';
 import { AssistantForm } from './AssistantForm';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AssistantPage() {
-  const tenant = await requireTenant();
-
-  const [assistant] = await db
-    .select()
-    .from(schema.assistants)
-    .where(eq(schema.assistants.tenantId, tenant.id))
-    .limit(1);
-
-  const providers = await db
-    .select({
-      id: schema.providerCredentials.id,
-      label: schema.providerCredentials.label,
-      provider: schema.providerCredentials.provider,
-      model: schema.providerCredentials.model,
-    })
-    .from(schema.providerCredentials)
-    .where(eq(schema.providerCredentials.tenantId, tenant.id))
-    .orderBy(asc(schema.providerCredentials.label));
+  const { actor } = await requireSession();
+  const { db } = getContainer();
+  const [assistant, credentials, status] = await Promise.all([
+    getDraft(db, actor.organizationId),
+    listCredentials(db, actor),
+    releaseStatus(db, actor),
+  ]);
+  const providers = credentials
+    .map((c) => ({ id: c.id, label: c.label, provider: c.provider, model: c.model }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 
   return (
     <div>
       <PageHeader
         title="Assistant"
-        description="Identity, greeting, and which provider answers messages."
+        description="The draft: identity, greeting, and which provider answers messages. Publish it from Releases."
       />
 
-      <Section title="Configuration">
+      <ReleaseBanner environments={status.environments} />
+
+      <Section title="Draft configuration">
+        <ReadOnly when={!authorize(actor.role, 'assistant.edit')} reason="your role cannot edit the assistant.">
         <AssistantForm
           initial={
             assistant
@@ -50,6 +47,7 @@ export default async function AssistantPage() {
           }
           providers={providers}
         />
+        </ReadOnly>
       </Section>
     </div>
   );

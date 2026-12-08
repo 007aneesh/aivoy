@@ -7,6 +7,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -14,21 +15,22 @@ import {
 } from 'drizzle-orm/pg-core';
 
 /**
- * Each Clerk org maps 1:1 to a tenant. Personal users get a single-seat tenant
- * created lazily on their first dashboard visit.
+ * An organization owns assistants, credentials, keys and members. v1 called
+ * these tenants. `legacy_clerk_org_id` links an organization created in v1 to
+ * its Clerk org (or `personal_<userId>`), so the Clerk adapter can bridge
+ * members on first visit.
  */
-export const tenants = pgTable(
-  'tenants',
+export const organizations = pgTable(
+  'organizations',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    clerkOrgId: text('clerk_org_id').notNull(),
-    clerkUserId: text('clerk_user_id'),
+    legacyClerkOrgId: text('legacy_clerk_org_id'),
+    legacyClerkUserId: text('legacy_clerk_user_id'),
     name: text('name').notNull(),
     plan: text('plan').notNull().default('free'),
     /**
-     * One HMAC secret per tenant, used to sign EVERY webhook aivoy posts to
-     * the tenant's tools. Single env var on the consumer side; rotate without
-     * touching individual tool configs.
+     * One HMAC secret per organization, used to sign every webhook aivoy
+     * posts to the organization's tools.
      */
     webhookSigningSecret: text('webhook_signing_secret').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -36,7 +38,67 @@ export const tenants = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    clerkOrgIdx: uniqueIndex('tenants_clerk_org_idx').on(t.clerkOrgId),
+    legacyClerkOrgIdx: uniqueIndex('organizations_legacy_clerk_org_idx').on(t.legacyClerkOrgId),
+  }),
+);
+
+/** One row per person who signs in to the console, keyed by their auth provider's subject. */
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    authProvider: text('auth_provider').notNull(),
+    authSubject: text('auth_subject').notNull(),
+    email: text('email'),
+    name: text('name'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  },
+  (t) => ({
+    subjectIdx: uniqueIndex('users_auth_subject_idx').on(t.authProvider, t.authSubject),
+  }),
+);
+
+export const memberRoleEnum = pgEnum('member_role', ['owner', 'admin', 'editor', 'analyst', 'viewer']);
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: memberRoleEnum('role').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'memberships_pkey', columns: [t.organizationId, t.userId] }),
+    userIdx: index('memberships_user_idx').on(t.userId),
+  }),
+);
+
+/** Shareable invite links. Only the SHA-256 of the token is stored. */
+export const invites = pgTable(
+  'invites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    role: memberRoleEnum('role').notNull(),
+    createdBy: uuid('created_by'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedBy: uuid('accepted_by'),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    tokenIdx: uniqueIndex('invites_token_hash_idx').on(t.tokenHash),
+    orgIdx: index('invites_organization_idx').on(t.organizationId),
   }),
 );
 
@@ -56,13 +118,21 @@ export const providerCredentials = pgTable(
   'provider_credentials',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id')
+    organizationId: uuid('organization_id')
       .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     provider: providerEnum('provider').notNull(),
     label: text('label').notNull(),
-    /** sealed by libsodium secretbox — decrypted only on the chat hot path. */
+    /**
+     * The API key, AES-256-GCM encrypted with a per-credential data key
+     * (`@aivoy/secrets`). Legacy v1 rows are sealed directly with the master
+     * key and have `wrapped_key` null until `aivoy secrets rewrap` runs.
+     */
     encryptedKey: text('encrypted_key').notNull(),
+    /** The data key, wrapped by `key_provider` under master key `key_id`. */
+    wrappedKey: text('wrapped_key'),
+    keyProvider: text('key_provider'),
+    keyId: text('key_id'),
     /** non-secret — model id (e.g. gpt-4o-mini, claude-sonnet-4-6, grok-3). */
     model: text('model').notNull(),
     /** non-secret — optional override of the provider's base URL. */
@@ -72,21 +142,22 @@ export const providerCredentials = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    tenantIdx: index('provider_credentials_tenant_idx').on(t.tenantId),
+    organizationIdx: index('provider_credentials_organization_idx').on(t.organizationId),
   }),
 );
 
 /**
- * The user-facing assistant config — name, greeting, theme, suggested prompts.
- * One per tenant for v1; we'll multi-instance later.
+ * The editable draft of an organization's assistant. Chat never reads it:
+ * publishing copies it into an immutable `assistant_versions` row, and each
+ * environment points at one version. One per organization for now.
  */
 export const assistants = pgTable(
   'assistants',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id')
+    organizationId: uuid('organization_id')
       .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     name: text('name').notNull().default('Aivoy'),
     avatarUrl: text('avatar_url'),
     greeting: text('greeting'),
@@ -106,9 +177,110 @@ export const assistants = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: uuid('updated_by'),
   },
   (t) => ({
-    tenantIdx: uniqueIndex('assistants_tenant_idx').on(t.tenantId),
+    organizationIdx: uniqueIndex('assistants_organization_idx').on(t.organizationId),
+  }),
+);
+
+/**
+ * An immutable published snapshot of an assistant (`@aivoy/core`
+ * AssistantSnapshot). A database trigger rejects UPDATE. History columns hold
+ * user ids without foreign keys so deleting a user never rewrites history.
+ */
+export const assistantVersions = pgTable(
+  'assistant_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    assistantId: uuid('assistant_id')
+      .notNull()
+      .references(() => assistants.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull(),
+    note: text('note'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    versionIdx: uniqueIndex('assistant_versions_assistant_version_idx').on(t.assistantId, t.version),
+    organizationIdx: index('assistant_versions_organization_idx').on(t.organizationId),
+  }),
+);
+
+/** Each organization has `development` and `production`. Chat reads the active version of the key's environment. */
+export const environments = pgTable(
+  'environments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    activeVersionId: uuid('active_version_id').references(() => assistantVersions.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    slugIdx: uniqueIndex('environments_organization_slug_idx').on(t.organizationId, t.slug),
+  }),
+);
+
+export const releaseActionEnum = pgEnum('release_action', ['publish', 'promote', 'rollback']);
+
+/** History of every move of an environment's active version. */
+export const releases = pgTable(
+  'releases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => assistantVersions.id, { onDelete: 'cascade' }),
+    previousVersionId: uuid('previous_version_id'),
+    action: releaseActionEnum('action').notNull(),
+    actorUserId: uuid('actor_user_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    environmentTimeIdx: index('releases_environment_time_idx').on(t.environmentId, t.createdAt),
+  }),
+);
+
+/**
+ * Append-only record of who did what. A trigger rejects UPDATE. `metadata`
+ * never holds secrets. `actor_label` keeps the actor's email (or `system`) at
+ * the time, so the log stays readable after a user is deleted.
+ */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: bigint('id', { mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    actorUserId: uuid('actor_user_id'),
+    actorLabel: text('actor_label').notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationTimeIdx: index('audit_events_organization_time_idx').on(t.organizationId, t.createdAt),
   }),
 );
 
@@ -121,9 +293,9 @@ export const tools = pgTable(
   'tools',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id')
+    organizationId: uuid('organization_id')
       .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     description: text('description').notNull(),
     webhookUrl: text('webhook_url').notNull(),
@@ -138,22 +310,25 @@ export const tools = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    tenantNameIdx: uniqueIndex('tools_tenant_name_idx').on(t.tenantId, t.name),
+    organizationNameIdx: uniqueIndex('tools_organization_name_idx').on(t.organizationId, t.name),
   }),
 );
 
 /**
- * Public tokens used by the embedded widget. The `publicToken` is what ends
- * up in client code (prefixed `pk_`). `allowedOrigins` is enforced by the
- * chat route — requests from other Origins are rejected.
+ * Publishable keys used by the embedded widget (v1: integration tokens). The
+ * `publicToken` ends up in client code (prefixed `pk_`). Each key belongs to
+ * one environment. `allowedOrigins` is enforced by the chat route.
  */
-export const integrationTokens = pgTable(
-  'integration_tokens',
+export const publishableKeys = pgTable(
+  'publishable_keys',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id')
+    organizationId: uuid('organization_id')
       .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
     publicToken: text('public_token').notNull(),
     label: text('label').notNull().default('default'),
     allowedOrigins: jsonb('allowed_origins').$type<string[]>().notNull().default([]),
@@ -169,10 +344,9 @@ export const integrationTokens = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    publicTokenIdx: uniqueIndex('integration_tokens_public_idx').on(
-      t.publicToken,
-    ),
-    tenantIdx: index('integration_tokens_tenant_idx').on(t.tenantId),
+    publicTokenIdx: uniqueIndex('publishable_keys_public_token_idx').on(t.publicToken),
+    organizationIdx: index('publishable_keys_organization_idx').on(t.organizationId),
+    environmentIdx: index('publishable_keys_environment_idx').on(t.environmentId),
   }),
 );
 
@@ -186,12 +360,12 @@ export const usageEvents = pgTable(
     id: bigint('id', { mode: 'bigint' })
       .primaryKey()
       .generatedAlwaysAsIdentity(),
-    tenantId: uuid('tenant_id')
+    organizationId: uuid('organization_id')
       .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
-    tokenId: uuid('token_id')
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    keyId: uuid('key_id')
       .notNull()
-      .references(() => integrationTokens.id, { onDelete: 'cascade' }),
+      .references(() => publishableKeys.id, { onDelete: 'cascade' }),
     provider: providerEnum('provider').notNull(),
     model: text('model').notNull(),
     inputTokens: integer('input_tokens').notNull().default(0),
@@ -204,23 +378,24 @@ export const usageEvents = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    tenantTimeIdx: index('usage_events_tenant_time_idx').on(
-      t.tenantId,
-      t.createdAt,
-    ),
-    tokenTimeIdx: index('usage_events_token_time_idx').on(
-      t.tokenId,
-      t.createdAt,
-    ),
+    organizationTimeIdx: index('usage_events_organization_time_idx').on(t.organizationId, t.createdAt),
+    keyTimeIdx: index('usage_events_key_time_idx').on(t.keyId, t.createdAt),
   }),
 );
 
 // Row helpers for the type-safe selects in the rest of the app.
-export type Tenant = typeof tenants.$inferSelect;
+export type Organization = typeof organizations.$inferSelect;
+export type User = typeof users.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
+export type Invite = typeof invites.$inferSelect;
+export type Environment = typeof environments.$inferSelect;
+export type AssistantVersion = typeof assistantVersions.$inferSelect;
+export type Release = typeof releases.$inferSelect;
+export type AuditEvent = typeof auditEvents.$inferSelect;
 export type ProviderCredential = typeof providerCredentials.$inferSelect;
 export type Assistant = typeof assistants.$inferSelect;
 export type Tool = typeof tools.$inferSelect;
-export type IntegrationToken = typeof integrationTokens.$inferSelect;
+export type PublishableKey = typeof publishableKeys.$inferSelect;
 export type UsageEvent = typeof usageEvents.$inferSelect;
 
 export const _migrationGuard = sql`-- intentionally empty`;

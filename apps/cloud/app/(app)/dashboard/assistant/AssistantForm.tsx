@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
 import { saveAssistant } from './actions';
 
 export interface AssistantFormProps {
@@ -39,7 +40,7 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
           setError(null);
           setSaved(false);
           try {
-            await saveAssistant(fd);
+            unwrap(await saveAssistant(fd));
             setSaved(true);
             setTimeout(() => setSaved(false), 2000);
           } catch (e) {

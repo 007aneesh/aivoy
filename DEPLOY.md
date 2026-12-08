@@ -9,7 +9,9 @@ Every process reads the same variables. `.env.example` documents each one.
 | Name | Required | Notes |
 |---|---|---|
 | `DATABASE_URL` | yes | Pooled connection string. TLS is used automatically for non-local hosts (`DATABASE_SSL=auto`). |
-| `AIVOY_MASTER_KEY` | yes | 32 random bytes, base64: `openssl rand -base64 32`. Seals tenant LLM keys. |
+| `AIVOY_MASTER_KEY` | yes | 32 random bytes, base64: `openssl rand -base64 32`. Wraps the data keys that seal provider API keys. |
+| `AIVOY_MASTER_KEYS_PREVIOUS` | no | Comma-separated old master keys, kept during a rotation. See [Master-key rotation](#master-key-rotation). |
+| `AIVOY_AUTH_PROVIDER` | no | `clerk` (default) or `dev`. `dev` is for local work only; configuration rejects it when `NODE_ENV=production`. |
 | `CLERK_SECRET_KEY` | yes | Clerk dashboard, API keys. |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | yes | Compiled into the browser bundle: a build-time value. |
 | `NEXT_PUBLIC_APP_URL` | yes | Public URL of the console, e.g. `https://aivoy.example.com`. |
@@ -84,16 +86,22 @@ All four should return 200.
 
 ## Master-key rotation
 
-If `AIVOY_MASTER_KEY` leaks: generate a new one, then re-encrypt every row in `provider_credentials` while both keys are available:
+Each provider credential is sealed with its own data key, and the master key wraps that data key. Rotation rewraps the data keys and leaves the sealed API keys untouched.
 
-```ts
-for (const row of provider_credentials) {
-  const plaintext = openSecretWith(OLD_KEY, row.encrypted_key);
-  row.encrypted_key = sealSecretWith(NEW_KEY, plaintext);
-}
-```
+1. Generate a new key: `openssl rand -base64 32`.
+2. Set `AIVOY_MASTER_KEY` to the new key and add the old one to `AIVOY_MASTER_KEYS_PREVIOUS`. Deploy. Every process can now read both.
+3. Run `pnpm aivoy secrets rewrap` (Docker: `docker run --rm --env-file .env aivoy cli secrets rewrap`). Use `--dry-run` first to see the counts. The command is safe to run again.
+4. `pnpm aivoy doctor` reports `credentials use the current master key` when nothing is left. Remove the old key from `AIVOY_MASTER_KEYS_PREVIOUS` and deploy again.
 
-Then switch the variable to the new key and remove the old one. Envelope encryption with online rotation is planned in v2 (docs/architecture/v2.md §10.5).
+## Upgrading from v1
+
+Migration `0005_v2_organizations` converts v1 data in place when `aivoy migrate` runs:
+
+- Tenants become organizations. Personal tenants get their Clerk user as owner. Members of Clerk team organizations are added on their next sign-in: `org:admin` becomes admin, any other role becomes editor, and the first admin becomes owner.
+- Each organization gets Development and Production environments. The current assistant, model and enabled tools become version 1, live in both, so chat keeps answering exactly as before.
+- Existing tokens serve Production.
+
+v1 credentials stay readable with the same master key. Run `pnpm aivoy secrets rewrap` afterwards to convert them to envelopes. `aivoy doctor` warns until you do.
 
 ## Cost notes
 

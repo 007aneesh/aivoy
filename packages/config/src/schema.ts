@@ -45,18 +45,43 @@ export const TelemetrySchema = z.object({
   sampleRatio: z.coerce.number().min(0).max(1).default(1),
 });
 
+/** Comma-separated list of retired master keys, still accepted for decryption during rotation. */
+const previousMasterKeys = z
+  .string()
+  .optional()
+  .transform((v) => (v ? v.split(',').map((k) => k.trim()).filter(Boolean) : []))
+  .pipe(
+    z.array(
+      z.string().refine((k) => Buffer.from(k, 'base64').length === 32, 'each AIVOY_MASTER_KEYS_PREVIOUS entry must decode from base64 to exactly 32 bytes'),
+    ),
+  );
+
 export const SecretsSchema = z.object({
   provider: z.literal('local').default('local'),
   masterKey,
+  previousMasterKeys,
 });
 
-export const AuthSchema = z.object({
-  provider: z.literal('clerk').default('clerk'),
+const ClerkAuthSchema = z.object({
+  provider: z.literal('clerk'),
   clerkSecretKey: z.string({ required_error: 'CLERK_SECRET_KEY is required' }).min(1, 'CLERK_SECRET_KEY is required'),
   clerkPublishableKey: z
     .string({ required_error: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required' })
     .min(1, 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required'),
 });
+
+/** Signs everyone in as one local user. Refused when NODE_ENV=production. */
+const DevAuthSchema = z.object({
+  provider: z.literal('dev'),
+});
+
+export const AuthSchema = z.preprocess(
+  (v) => (v && typeof v === 'object' && (v as { provider?: unknown }).provider === undefined ? { ...v, provider: 'clerk' } : v),
+  z.discriminatedUnion('provider', [ClerkAuthSchema, DevAuthSchema], {
+    errorMap: (issue, ctx) =>
+      issue.code === 'invalid_union_discriminator' ? { message: "AIVOY_AUTH_PROVIDER must be 'clerk' or 'dev'" } : { message: ctx.defaultError },
+  }),
+);
 
 export const AppSchema = z.object({
   publicUrl: z.string({ required_error: 'NEXT_PUBLIC_APP_URL is required' }).url('NEXT_PUBLIC_APP_URL must be a URL'),
@@ -66,7 +91,7 @@ export const RedisSchema = z
   .object({ url: z.string().url('REDIS_URL must be a URL') })
   .optional();
 
-export const ConfigSchema = z.object({
+const ConfigObject = z.object({
   env: z.enum(['development', 'test', 'production']).default('development'),
   database: DatabaseSchema,
   telemetry: TelemetrySchema,
@@ -76,17 +101,30 @@ export const ConfigSchema = z.object({
   redis: RedisSchema,
 });
 
+export const ConfigSchema = ConfigObject.superRefine((c, ctx) => {
+  if (c.env === 'production' && c.auth.provider === 'dev') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['auth', 'provider'],
+      message: "AIVOY_AUTH_PROVIDER=dev signs everyone in without a password and is refused when NODE_ENV=production",
+    });
+  }
+});
+
 export type Config = z.infer<typeof ConfigSchema>;
 export type DatabaseConfig = z.infer<typeof DatabaseSchema>;
 export type TelemetryConfig = z.infer<typeof TelemetrySchema>;
 
 /**
  * Scopes let a process validate only what it needs. `migrate` and `doctor`
- * must run before Clerk keys exist, so they load the `database` scope.
+ * must run before Clerk keys exist, so they load the `database` scope;
+ * `secrets rewrap` loads `secrets`.
  */
 export const ScopeSchemas = {
   full: ConfigSchema,
-  database: ConfigSchema.pick({ env: true, database: true, telemetry: true }),
+  database: ConfigObject.pick({ env: true, database: true, telemetry: true }),
+  /** For `aivoy secrets` and `doctor`: the database plus the master keys, no auth provider. */
+  secrets: ConfigObject.pick({ env: true, database: true, telemetry: true, secrets: true }),
 } as const;
 
 export type Scope = keyof typeof ScopeSchemas;

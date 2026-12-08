@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from 'react';
 import { Button, Code, CopyButton } from '@/components/ui';
-import { rotateWebhookSigningSecret } from '@/lib/tenant-actions';
+import { unwrap } from '@/lib/action-result';
+import { rotateWebhookSigningSecret } from '@/lib/console-actions';
 
 /**
- * Tenant-level webhook signing secret. Used to sign EVERY webhook aivoy posts
- * to this tenant's tools. One env var on the consumer side (AIVOY_WEBHOOK_SECRET);
+ * Organization-level webhook signing secret. Used to sign every webhook aivoy
+ * posts to this organization's tools. One env var on the consumer side (AIVOY_WEBHOOK_SECRET);
  * adding a new tool requires zero new env vars.
  *
  * Server passes the current value in. Rotating it returns the new value via
@@ -32,7 +33,7 @@ export function WebhookSecretPanel({ initial }: { initial: string }) {
     startTransition(async () => {
       setError(null);
       try {
-        const res = await rotateWebhookSigningSecret();
+        const res = unwrap(await rotateWebhookSigningSecret());
         setSecret(res.secret);
         setRevealed(true);
       } catch (e) {
@@ -45,8 +46,7 @@ export function WebhookSecretPanel({ initial }: { initial: string }) {
     <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
         aivoy signs every tool webhook with this single secret using HMAC-SHA256.
-        Set <code>AIVOY_WEBHOOK_SECRET</code> on your consumer server (Casalux,
-        etc.). Rotating invalidates the old secret immediately.
+        Set <code>AIVOY_WEBHOOK_SECRET</code> on your consumer server. Rotating invalidates the old secret immediately.
       </p>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

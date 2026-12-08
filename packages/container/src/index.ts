@@ -1,6 +1,7 @@
 import { describeConfig, type ConfigFor, type Scope, type TelemetryConfig } from '@aivoy/config';
 import { createDatabase, type Database, type Db } from '@aivoy/db';
 import { createLogger, type Logger } from '@aivoy/observability';
+import { createKeyProvider, type KeyProvider } from '@aivoy/secrets';
 import type { Telemetry } from '@aivoy/observability';
 import { Lifecycle, type HealthReport, type LifecycleOptions } from './lifecycle';
 
@@ -12,6 +13,8 @@ export interface Container<S extends Scope = 'full'> {
   database: Database;
   /** Drizzle client. Same as `database.db`. */
   db: Db;
+  /** Wraps credential data keys. Present only with the `full` config scope, which carries the master key. */
+  keys: S extends 'full' ? KeyProvider : null;
   lifecycle: Lifecycle;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -36,8 +39,8 @@ export interface CreateContainerOptions extends Pick<LifecycleOptions, 'stopTime
  * Composition root. Builds every shared service from validated config, in
  * dependency order. Nothing connects or starts until `start()`.
  *
- * Order: telemetry → database. Later milestones add cache, queue, secrets,
- * LLM registry and the rest here, not in module scope.
+ * Order: telemetry → database, plus the key provider (no lifecycle). Later
+ * milestones add cache, queue, LLM registry and the rest here, not in module scope.
  */
 export function createContainer<S extends Scope>(config: Readonly<ConfigFor<S>>, opts: CreateContainerOptions): Container<S> {
   const logger =
@@ -78,11 +81,16 @@ export function createContainer<S extends Scope>(config: Readonly<ConfigFor<S>>,
     },
   });
 
+  // Built eagerly so a bad master key fails at boot, not on the first chat.
+  const secrets = (config as { secrets?: Parameters<typeof createKeyProvider>[0] }).secrets;
+  const keys = (secrets ? createKeyProvider(secrets) : null) as Container<S>['keys'];
+
   return {
     config,
     logger,
     database,
     db: database.db,
+    keys,
     lifecycle,
     async start() {
       await lifecycle.start();
