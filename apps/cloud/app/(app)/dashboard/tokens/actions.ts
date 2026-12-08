@@ -6,7 +6,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { generatePublicToken } from '@/lib/crypto';
 import { requireTenant } from '@/lib/auth-gate';
-import { serverEnv } from '@/lib/env';
+import { getContainer } from '@/lib/container';
 
 const Schema = z.object({
   label: z.string().trim().min(1).max(60),
@@ -43,7 +43,7 @@ export async function createToken(formData: FormData) {
 
   // Always allow the dashboard's own origin so the in-dashboard Playground works
   // without the user having to remember to add it.
-  const dashboardOrigin = new URL(serverEnv.NEXT_PUBLIC_APP_URL).origin;
+  const dashboardOrigin = new URL(getContainer().config.app.publicUrl).origin;
   const allowedOrigins = parsed.allowedOrigins.includes(dashboardOrigin)
     ? parsed.allowedOrigins
     : [...parsed.allowedOrigins, dashboardOrigin];

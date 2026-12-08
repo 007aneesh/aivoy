@@ -1,0 +1,8 @@
+{
+  // Standalone typecheck that does not read .next/: turbo runs it in parallel
+  // with `next build`, which rewrites .next/types. `next build` checks those itself.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "incremental": false },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", ".next"]
+}

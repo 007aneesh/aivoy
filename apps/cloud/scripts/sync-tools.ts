@@ -16,7 +16,9 @@
  * and upserts each tool into the cloud `tools` table for the given tenant,
  * with `webhookUrl = <webhook-base>/<name>`.
  */
-import 'dotenv/config';
+import { loadEnvFiles } from '@aivoy/config';
+
+loadEnvFiles();
 import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db';
 

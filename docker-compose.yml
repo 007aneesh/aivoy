@@ -1,6 +1,10 @@
+# Local development services. `pnpm aivoy dev` starts these for you.
+#
+#   docker compose up -d --wait            Postgres only (default)
+#   docker compose --profile app up        Postgres + migrations + console from the Docker image
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     restart: unless-stopped
     environment:
       POSTGRES_USER: aivoy
@@ -10,6 +14,40 @@ services:
       - '5433:5432'
     volumes:
       - aivoy_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U aivoy -d aivoy']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    profiles: ['app']
+    build: .
+    image: aivoy:local
+    command: ['migrate']
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://aivoy:aivoy@postgres:5432/aivoy
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  console:
+    profiles: ['app']
+    image: aivoy:local
+    command: ['console']
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://aivoy:aivoy@postgres:5432/aivoy
+    ports:
+      - '3030:3030'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   aivoy_pg:
