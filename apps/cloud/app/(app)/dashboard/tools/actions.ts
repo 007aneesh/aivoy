@@ -2,9 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { and, eq } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { requireTenant } from '@/lib/auth-gate';
+import { runAction, type ActionResult } from '@/lib/actions';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import * as svc from '@/lib/services';
 
 const Schema = z.object({
   name: z
@@ -44,8 +45,7 @@ const Schema = z.object({
   enabled: z.preprocess((v) => v === 'on' || v === true, z.boolean()),
 });
 
-export async function createTool(formData: FormData) {
-  const tenant = await requireTenant();
+function parseTool(formData: FormData) {
   const parsed = Schema.parse({
     name: formData.get('name'),
     description: formData.get('description'),
@@ -54,54 +54,34 @@ export async function createTool(formData: FormData) {
     renderAs: formData.get('renderAs') || undefined,
     enabled: formData.get('enabled'),
   });
-
-  await db.insert(schema.tools).values({
-    tenantId: tenant.id,
-    name: parsed.name,
-    description: parsed.description,
-    webhookUrl: parsed.webhookUrl,
-    inputSchema: parsed.inputSchema,
-    renderAs: parsed.renderAs ?? null,
-    enabled: parsed.enabled,
-  });
-
-  revalidatePath('/dashboard/tools');
+  return { ...parsed, renderAs: parsed.renderAs ?? null };
 }
 
-export async function updateTool(formData: FormData) {
-  const tenant = await requireTenant();
-  const id = z.string().uuid().parse(formData.get('id'));
-  const parsed = Schema.parse({
-    name: formData.get('name'),
-    description: formData.get('description'),
-    webhookUrl: formData.get('webhookUrl'),
-    inputSchema: formData.get('inputSchema'),
-    renderAs: formData.get('renderAs') || undefined,
-    enabled: formData.get('enabled'),
+export async function createTool(formData: FormData): Promise<ActionResult> {
+  return runAction('tool.create', async () => {
+    const { actor } = await requireSession();
+    await svc.createTool(getContainer().db, actor, parseTool(formData));
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
   });
-
-  await db
-    .update(schema.tools)
-    .set({
-      name: parsed.name,
-      description: parsed.description,
-      webhookUrl: parsed.webhookUrl,
-      inputSchema: parsed.inputSchema,
-      renderAs: parsed.renderAs ?? null,
-      enabled: parsed.enabled,
-    })
-    .where(and(eq(schema.tools.id, id), eq(schema.tools.tenantId, tenant.id)));
-
-  revalidatePath('/dashboard/tools');
 }
 
-export async function deleteTool(formData: FormData) {
-  const tenant = await requireTenant();
-  const id = z.string().uuid().parse(formData.get('id'));
+export async function updateTool(formData: FormData): Promise<ActionResult> {
+  return runAction('tool.update', async () => {
+    const { actor } = await requireSession();
+    const id = z.string().uuid().parse(formData.get('id'));
+    await svc.updateTool(getContainer().db, actor, id, parseTool(formData));
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
+  });
+}
 
-  await db
-    .delete(schema.tools)
-    .where(and(eq(schema.tools.id, id), eq(schema.tools.tenantId, tenant.id)));
-
-  revalidatePath('/dashboard/tools');
+export async function deleteTool(formData: FormData): Promise<ActionResult> {
+  return runAction('tool.delete', async () => {
+    const { actor } = await requireSession();
+    const id = z.string().uuid().parse(formData.get('id'));
+    await svc.deleteTool(getContainer().db, actor, id);
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
+  });
 }

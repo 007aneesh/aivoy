@@ -3,7 +3,8 @@
  * NDJSON ChatChunk stream that this module emits.
  */
 
-import type { ProviderCredential, Tool, Tenant, IntegrationToken, Assistant } from '@aivoy/db/schema';
+import type { AssistantSnapshot } from '@aivoy/core';
+import type { Organization, ProviderCredential, PublishableKey } from '@aivoy/db/schema';
 
 /** A tool in its server-side shape: input is JSON Schema (not zod). */
 export interface ServerTool {
@@ -18,12 +19,17 @@ export interface ServerTool {
 
 /**
  * Resolved per-request context. Built once at the top of the route handler
- * after we've validated the bearer token + Origin.
+ * after the publishable key and Origin are validated. Everything the
+ * assistant does comes from `snapshot`, the version the key's environment
+ * has published.
  */
 export interface ChatContext {
-  token: IntegrationToken;
-  tenant: Tenant;
-  assistant: Assistant | null;
+  key: PublishableKey;
+  organization: Organization;
+  environment: { id: string; slug: string };
+  release: { versionId: string; version: number };
+  snapshot: AssistantSnapshot;
+  /** The referenced credential, with provider, model and base URL taken from the snapshot. */
   credential: ProviderCredential;
   /** Decrypted provider API key. Lives in memory only for the duration of the request. */
   apiKey: string;

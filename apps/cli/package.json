@@ -16,6 +16,8 @@
     "@aivoy/container": "workspace:*",
     "@aivoy/db": "workspace:*",
     "@aivoy/observability": "workspace:*",
+    "@aivoy/secrets": "workspace:*",
+    "drizzle-orm": "^0.36.4",
     "postgres": "^3.4.5"
   },
   "devDependencies": {

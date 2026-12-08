@@ -38,6 +38,12 @@ importers:
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@aivoy/secrets':
+        specifier: workspace:*
+        version: link:../../packages/secrets
+      drizzle-orm:
+        specifier: ^0.36.4
+        version: 0.36.4(@opentelemetry/api@1.10.0)(@types/react@18.3.28)(postgres@3.4.9)(react@18.3.1)
       postgres:
         specifier: ^3.4.5
         version: 3.4.9
@@ -54,12 +60,18 @@ importers:
       '@aivoy/container':
         specifier: workspace:*
         version: link:../../packages/container
+      '@aivoy/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@aivoy/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@aivoy/secrets':
+        specifier: workspace:*
+        version: link:../../packages/secrets
       '@clerk/nextjs':
         specifier: ^6.5.0
         version: 6.39.3(next@15.5.15(@opentelemetry/api@1.10.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -81,6 +93,9 @@ importers:
       react-dom:
         specifier: ^18.3.1
         version: 18.3.1(react@18.3.1)
+      server-only:
+        specifier: ^0.0.1
+        version: 0.0.1
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -100,6 +115,9 @@ importers:
       eslint-config-next:
         specifier: ^15.0.3
         version: 15.5.15(eslint@9.39.4)(typescript@5.9.3)
+      postgres:
+        specifier: ^3.4.5
+        version: 3.4.9
       tsx:
         specifier: ^4.19.2
         version: 4.21.0
@@ -164,6 +182,15 @@ importers:
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../observability
+      '@aivoy/secrets':
+        specifier: workspace:*
+        version: link:../secrets
+
+  packages/core:
+    dependencies:
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/db:
     dependencies:
@@ -177,6 +204,9 @@ importers:
         specifier: ^3.4.5
         version: 3.4.9
     devDependencies:
+      '@aivoy/core':
+        specifier: workspace:*
+        version: link:../core
       drizzle-kit:
         specifier: ^0.28.1
         version: 0.28.1
@@ -208,6 +238,8 @@ importers:
       '@opentelemetry/context-async-hooks':
         specifier: ^1.30.0
         version: 1.30.1(@opentelemetry/api@1.9.1)
+
+  packages/secrets: {}
 
 packages:
 

@@ -1,46 +1,32 @@
 import Link from 'next/link';
 import { and, count, desc, eq, gte, sql } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { getOrCreateTenant } from '@/lib/tenant';
+import { schema } from '@aivoy/db';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import { releaseStatus } from '@/lib/services';
+
+export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
-  const tenant = await getOrCreateTenant();
-  if (!tenant) return null;
+  const { actor, activeOrganization } = await requireSession();
+  const { db } = getContainer();
+  const orgId = actor.organizationId;
 
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   const [
     [providerRow],
-    [assistantRow],
     [toolCount],
     [tokenCount],
     [{ messages24h, inputTokens24h, outputTokens24h, toolCalls24h }],
     [{ messages7d }],
     recentTokens,
+    status,
   ] = await Promise.all([
-    db
-      .select({ count: count() })
-      .from(schema.providerCredentials)
-      .where(eq(schema.providerCredentials.tenantId, tenant.id))
-      .limit(1),
-    db
-      .select({
-        name: schema.assistants.name,
-        providerCredentialId: schema.assistants.providerCredentialId,
-        systemPrompt: schema.assistants.systemPrompt,
-      })
-      .from(schema.assistants)
-      .where(eq(schema.assistants.tenantId, tenant.id))
-      .limit(1),
-    db
-      .select({ count: count() })
-      .from(schema.tools)
-      .where(and(eq(schema.tools.tenantId, tenant.id), eq(schema.tools.enabled, true))),
-    db
-      .select({ count: count() })
-      .from(schema.integrationTokens)
-      .where(eq(schema.integrationTokens.tenantId, tenant.id)),
+    db.select({ count: count() }).from(schema.providerCredentials).where(eq(schema.providerCredentials.organizationId, orgId)),
+    db.select({ count: count() }).from(schema.tools).where(and(eq(schema.tools.organizationId, orgId), eq(schema.tools.enabled, true))),
+    db.select({ count: count() }).from(schema.publishableKeys).where(eq(schema.publishableKeys.organizationId, orgId)),
     db
       .select({
         messages24h: count(),
@@ -49,32 +35,37 @@ export default async function DashboardPage() {
         toolCalls24h: sql<number>`coalesce(sum(${schema.usageEvents.toolCallCount}),0)::int`,
       })
       .from(schema.usageEvents)
-      .where(and(eq(schema.usageEvents.tenantId, tenant.id), gte(schema.usageEvents.createdAt, since24h))),
+      .where(and(eq(schema.usageEvents.organizationId, orgId), gte(schema.usageEvents.createdAt, since24h))),
     db
       .select({ messages7d: count() })
       .from(schema.usageEvents)
-      .where(and(eq(schema.usageEvents.tenantId, tenant.id), gte(schema.usageEvents.createdAt, since7d))),
+      .where(and(eq(schema.usageEvents.organizationId, orgId), gte(schema.usageEvents.createdAt, since7d))),
     db
       .select({
-        id: schema.integrationTokens.id,
-        label: schema.integrationTokens.label,
-        publicToken: schema.integrationTokens.publicToken,
-        lastUsedAt: schema.integrationTokens.lastUsedAt,
-        revokedAt: schema.integrationTokens.revokedAt,
+        id: schema.publishableKeys.id,
+        label: schema.publishableKeys.label,
+        publicToken: schema.publishableKeys.publicToken,
+        lastUsedAt: schema.publishableKeys.lastUsedAt,
+        revokedAt: schema.publishableKeys.revokedAt,
       })
-      .from(schema.integrationTokens)
-      .where(eq(schema.integrationTokens.tenantId, tenant.id))
-      .orderBy(desc(schema.integrationTokens.createdAt))
+      .from(schema.publishableKeys)
+      .where(eq(schema.publishableKeys.organizationId, orgId))
+      .orderBy(desc(schema.publishableKeys.createdAt))
       .limit(3),
+    releaseStatus(db, actor),
   ]);
 
+  const production = status.environments.find((e) => e.slug === 'production');
   const hasProvider = (providerRow?.count ?? 0) > 0;
-  const hasAssistantConfigured = !!assistantRow?.providerCredentialId;
+  const hasAssistantConfigured = hasProvider && !!status.draft.model;
   const hasTool = (toolCount?.count ?? 0) > 0;
   const hasToken = (tokenCount?.count ?? 0) > 0;
-  const isLive = hasProvider && hasAssistantConfigured && hasToken;
-  const stepsDone = [hasProvider, hasAssistantConfigured, hasToken].filter(Boolean).length;
-  const totalSteps = 3;
+  const isPublished = production?.version != null;
+  const isLive = isPublished && hasToken;
+  const stepsDone = [hasProvider, hasAssistantConfigured, isPublished, hasToken].filter(Boolean).length;
+  const totalSteps = 4;
+  const tenant = { name: activeOrganization.name, id: orgId };
+  const assistantRow = { name: status.draft.persona.name, systemPrompt: status.draft.persona.instructions };
 
   return (
     <div className="stack" style={{ gap: 24 }}>
@@ -92,7 +83,7 @@ export default async function DashboardPage() {
         </div>
         <div className="row" style={{ gap: 8 }}>
           <Link href="/dashboard/playground" className="btn btn-secondary">Playground</Link>
-          <Link href="/dashboard/tokens" className="btn btn-primary">Get embed snippet →</Link>
+          <Link href="/dashboard/tokens" className="btn btn-primary">Get embed snippet</Link>
         </div>
       </header>
 
@@ -127,6 +118,17 @@ export default async function DashboardPage() {
           cta={hasAssistantConfigured ? 'Edit' : 'Configure'}
         />
         <ChecklistItem
+          done={isPublished}
+          title="Publish to Production"
+          subtitle={
+            isPublished
+              ? `Production runs version ${production!.version}${production!.unpublishedChanges ? '. The draft has unpublished changes.' : '.'}`
+              : 'Chat answers only with a published version. Publish to Development, test, then promote.'
+          }
+          href="/dashboard/releases"
+          cta={isPublished ? (production!.unpublishedChanges ? 'Review changes' : 'View releases') : 'Publish'}
+        />
+        <ChecklistItem
           done={hasTool}
           title="Register tools"
           subtitle={
@@ -140,10 +142,10 @@ export default async function DashboardPage() {
         />
         <ChecklistItem
           done={hasToken}
-          title="Generate an embed token"
-          subtitle={hasToken ? `${tokenCount?.count} token${tokenCount?.count === 1 ? '' : 's'} created.` : 'Public token for the widget — set allowed origins.'}
+          title="Create a publishable key"
+          subtitle={hasToken ? `${tokenCount?.count} key${tokenCount?.count === 1 ? '' : 's'} created.` : 'The key the widget uses. Set allowed origins.'}
           href="/dashboard/tokens"
-          cta={hasToken ? 'Manage' : 'Generate token'}
+          cta={hasToken ? 'Manage' : 'Create key'}
           last
         />
       </section>
@@ -151,11 +153,11 @@ export default async function DashboardPage() {
       <div className="row" style={{ gap: 16, alignItems: 'stretch', flexWrap: 'wrap' }}>
         <section className="card" style={{ flex: '1 1 320px' }}>
           <div className="row-between" style={{ marginBottom: 12 }}>
-            <h2 style={{ fontSize: 14 }}>Recent tokens</h2>
+            <h2 style={{ fontSize: 14 }}>Recent keys</h2>
             <Link href="/dashboard/tokens" className="text-xs muted">All →</Link>
           </div>
           {recentTokens.length === 0 ? (
-            <p className="muted text-sm" style={{ margin: 0 }}>No tokens yet. Generate one to embed the widget.</p>
+            <p className="muted text-sm" style={{ margin: 0 }}>No keys yet. Create one to embed the widget.</p>
           ) : (
             <ul style={{ margin: 0, padding: 0, listStyle: 'none' }}>
               {recentTokens.map((t) => (
@@ -195,7 +197,7 @@ export default async function DashboardPage() {
         <section className="card" style={{ flex: '1 1 320px' }}>
           <h2 style={{ fontSize: 14, marginBottom: 12 }}>Quick links</h2>
           <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <QuickLink href="/dashboard/playground" title="Playground" desc="Send a test message through your live config." />
+            <QuickLink href="/dashboard/playground" title="Playground" desc="Send a test message to a published version." />
             <QuickLink href="/dashboard/usage" title="Usage" desc="Token spend and cost over time." />
             <QuickLink href="/docs#build-webhook" title="Build a tool webhook" desc="Express, Next.js, FastAPI snippets." external />
             <QuickLink href="/docs#cards" title="Custom cards" desc="Render tool results in your own UI." external />
@@ -204,7 +206,7 @@ export default async function DashboardPage() {
       </div>
 
       <p className="muted text-xs">
-        Tenant ID <code className="code">{tenant.id}</code>
+        Organization ID <code className="code">{tenant.id}</code>
       </p>
     </div>
   );

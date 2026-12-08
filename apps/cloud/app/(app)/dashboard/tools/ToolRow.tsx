@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Badge, Button } from '@/components/ui';
 import { ToolForm } from './ToolForm';
+import { ActionButton } from '@/components/ActionButton';
 import { deleteTool } from './actions';
 
 export interface ToolViewModel {
@@ -15,7 +16,7 @@ export interface ToolViewModel {
   enabled: boolean;
 }
 
-export function ToolRow({ tool }: { tool: ToolViewModel }) {
+export function ToolRow({ tool, readOnly = false }: { tool: ToolViewModel; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
 
   if (editing) {
@@ -63,20 +64,19 @@ export function ToolRow({ tool }: { tool: ToolViewModel }) {
           POST {tool.webhookUrl}
         </div>
       </div>
-      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+      {!readOnly && <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
         <Button variant="secondary" onClick={() => setEditing(true)}>
           Edit
         </Button>
-        <form
+        <ActionButton
           action={deleteTool}
-          onSubmit={(e) => {
-            if (!confirm('Delete this tool? This cannot be undone.')) e.preventDefault();
-          }}
+          fields={{ id: tool.id }}
+          variant="danger"
+          confirm="Delete this tool from the draft? Published versions keep their copy until you publish again."
         >
-          <input type="hidden" name="id" value={tool.id} />
-          <Button variant="danger">Delete</Button>
-        </form>
-      </div>
+          Delete
+        </ActionButton>
+      </div>}
     </div>
   );
 }

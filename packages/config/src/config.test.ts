@@ -47,6 +47,22 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ env: { ...fullEnv, AIVOY_MASTER_KEY: short } })).toThrow(/exactly 32 bytes/);
   });
 
+  it('accepts previous master keys for rotation and validates each', () => {
+    const prev = Buffer.alloc(32, 8).toString('base64');
+    expect(loadConfig({ env: fullEnv }).secrets.previousMasterKeys).toEqual([]);
+    expect(loadConfig({ env: { ...fullEnv, AIVOY_MASTER_KEYS_PREVIOUS: ` ${prev}, ${KEY} ` } }).secrets.previousMasterKeys).toEqual([prev, KEY]);
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_MASTER_KEYS_PREVIOUS: `${prev},short` } })).toThrow(/AIVOY_MASTER_KEYS_PREVIOUS/);
+  });
+
+  it('allows the dev auth provider without Clerk keys outside production only', () => {
+    const { CLERK_SECRET_KEY: _s, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: _p, ...noClerk } = fullEnv;
+    const dev = loadConfig({ env: { ...noClerk, NODE_ENV: 'development', AIVOY_AUTH_PROVIDER: 'dev' } });
+    expect(dev.auth.provider).toBe('dev');
+    expect(() => loadConfig({ env: { ...noClerk, AIVOY_AUTH_PROVIDER: 'dev' } })).toThrow(/refused when NODE_ENV=production/);
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'okta' } })).toThrow(/must be 'clerk' or 'dev'/);
+    expect(loadConfig({ env: fullEnv }).auth.provider).toBe('clerk');
+  });
+
   it('rejects non-postgres database URLs', () => {
     expect(() => loadConfig({ env: { ...fullEnv, DATABASE_URL: 'mysql://x@y/z' } })).toThrow(/postgres:\/\//);
   });
@@ -55,6 +71,12 @@ describe('loadConfig', () => {
     const c = loadConfig({ scope: 'database', env: { DATABASE_URL: 'postgres://a@localhost/b' } });
     expect(c.database.url).toBe('postgres://a@localhost/b');
     expect('auth' in c).toBe(false);
+  });
+
+  it('secrets scope needs the database and master key but no auth provider', () => {
+    const c = loadConfig({ env: { DATABASE_URL: fullEnv.DATABASE_URL, AIVOY_MASTER_KEY: KEY }, scope: 'secrets' });
+    expect(c.secrets.masterKey).toBe(KEY);
+    expect(() => loadConfig({ env: { DATABASE_URL: fullEnv.DATABASE_URL }, scope: 'secrets' })).toThrow(/AIVOY_MASTER_KEY/);
   });
 
   it('treats empty strings as unset so defaults apply', () => {

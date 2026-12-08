@@ -1,12 +1,13 @@
 import { and, eq, gte, sql } from 'drizzle-orm';
-import { db, schema } from '@/db';
+import { schema } from '@aivoy/db';
+import { getContainer } from '@/lib/container';
 
 export interface RateLimitResult {
-  /** True if this request would push the token over its monthly cap. */
+  /** True if this request would push the key over its monthly cap. */
   exceeded: boolean;
   /** Cap value (null = unlimited). */
   cap: number | null;
-  /** How many messages the token has already used this calendar month. */
+  /** How many messages the key has already used this calendar month. */
   used: number;
   /** Remaining for the period. `Infinity` when cap is null. */
   remaining: number;
@@ -15,7 +16,7 @@ export interface RateLimitResult {
 }
 
 /**
- * Counts the messages a token has consumed this calendar month and reports
+ * Counts the messages a key has consumed this calendar month and reports
  * whether the next request would breach the cap. We count every successful
  * turn — a turn is one row in `usage_events`. Rejected requests don't insert,
  * so they don't burn quota.
@@ -24,8 +25,8 @@ export interface RateLimitResult {
  * for the v1 of pricing-soft-limits; can move to Redis/atomic counters later.
  */
 export async function checkTokenRateLimit(
-  tokenId: string,
-  tenantId: string,
+  keyId: string,
+  organizationId: string,
   cap: number | null,
 ): Promise<RateLimitResult> {
   const resetAt = Math.floor(startOfNextMonthUtc().getTime() / 1000);
@@ -35,13 +36,13 @@ export async function checkTokenRateLimit(
   }
 
   const startOfMonth = sql`date_trunc('month', now())`;
-  const [row] = await db
+  const [row] = await getContainer().db
     .select({ count: sql<number>`count(*)::int` })
     .from(schema.usageEvents)
     .where(
       and(
-        eq(schema.usageEvents.tokenId, tokenId),
-        eq(schema.usageEvents.tenantId, tenantId),
+        eq(schema.usageEvents.keyId, keyId),
+        eq(schema.usageEvents.organizationId, organizationId),
         gte(schema.usageEvents.createdAt, startOfMonth),
       ),
     );
@@ -78,8 +79,8 @@ export interface TokenBudgetResult {
  * monthly counter.
  */
 export async function checkTokenDailyBudget(
-  tokenId: string,
-  tenantId: string,
+  keyId: string,
+  organizationId: string,
   cap: number | null,
 ): Promise<TokenBudgetResult> {
   const resetAt = Math.floor(startOfNextDayUtc().getTime() / 1000);
@@ -89,15 +90,15 @@ export async function checkTokenDailyBudget(
   }
 
   const startOfDay = sql`date_trunc('day', now() at time zone 'utc')`;
-  const [row] = await db
+  const [row] = await getContainer().db
     .select({
       total: sql<number>`coalesce(sum(${schema.usageEvents.inputTokens} + ${schema.usageEvents.outputTokens}), 0)::int`,
     })
     .from(schema.usageEvents)
     .where(
       and(
-        eq(schema.usageEvents.tokenId, tokenId),
-        eq(schema.usageEvents.tenantId, tenantId),
+        eq(schema.usageEvents.keyId, keyId),
+        eq(schema.usageEvents.organizationId, organizationId),
         gte(schema.usageEvents.createdAt, startOfDay),
       ),
     );

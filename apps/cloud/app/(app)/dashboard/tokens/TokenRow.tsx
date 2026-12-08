@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Badge, Button, Code, CopyButton } from '@/components/ui';
+import { ActionButton } from '@/components/ActionButton';
 import { revokeToken, deleteToken } from './actions';
 
 export interface TokenViewModel {
@@ -11,6 +12,7 @@ export interface TokenViewModel {
   allowedOrigins: string[];
   monthlyMessageCap: number | null;
   revoked: boolean;
+  environment: string;
   lastUsedAt: string | null;
   createdAt: string;
 }
@@ -54,6 +56,7 @@ export function TokenRow({ token }: { token: TokenViewModel }) {
             style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
           >
             <strong>{token.label}</strong>
+            <Badge>{token.environment}</Badge>
             {token.revoked ? (
               <Badge tone="bad">revoked</Badge>
             ) : (
@@ -83,20 +86,13 @@ export function TokenRow({ token }: { token: TokenViewModel }) {
         </div>
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
           {!token.revoked && (
-            <form action={revokeToken}>
-              <input type="hidden" name="id" value={token.id} />
-              <Button variant="secondary">Revoke</Button>
-            </form>
+            <ActionButton action={revokeToken} fields={{ id: token.id }} confirm="Revoke this key? Sites using it stop working immediately.">
+              Revoke
+            </ActionButton>
           )}
-          <form
-            action={deleteToken}
-            onSubmit={(e) => {
-              if (!confirm('Delete this token? Usage history is preserved.')) e.preventDefault();
-            }}
-          >
-            <input type="hidden" name="id" value={token.id} />
-            <Button variant="danger">Delete</Button>
-          </form>
+          <ActionButton action={deleteToken} fields={{ id: token.id }} variant="danger" confirm="Delete this key and its usage history? This cannot be undone.">
+            Delete
+          </ActionButton>
         </div>
       </div>
 

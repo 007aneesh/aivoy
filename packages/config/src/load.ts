@@ -38,6 +38,7 @@ export function envToRaw(env: Env): Record<string, unknown> {
     secrets: {
       provider: v('AIVOY_SECRETS_PROVIDER'),
       masterKey: v('AIVOY_MASTER_KEY'),
+      previousMasterKeys: v('AIVOY_MASTER_KEYS_PREVIOUS'),
     },
     auth: {
       provider: v('AIVOY_AUTH_PROVIDER'),

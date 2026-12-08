@@ -1,0 +1,14 @@
+export { LocalKeyProvider, SecretsError, localKeyId, type KeyProvider, type LocalKeyProviderOptions } from './provider';
+export { decryptSecret, encryptSecret, isLegacy, needsRewrap, rewrapSecret, type SealedSecret } from './envelope';
+export { credentialAad, rewrapAll, rewrapStatus, type RewrapReport, type StoredSecret } from './rewrap';
+
+import { LocalKeyProvider, type KeyProvider } from './provider';
+
+/** Builds the configured key provider. Only `local` exists today. */
+export function createKeyProvider(config: {
+  provider: 'local';
+  masterKey: string;
+  previousMasterKeys?: readonly string[];
+}): KeyProvider {
+  return new LocalKeyProvider({ masterKey: config.masterKey, previousMasterKeys: config.previousMasterKeys });
+}
