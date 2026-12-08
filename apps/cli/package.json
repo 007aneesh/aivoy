@@ -1,0 +1,24 @@
+{
+  "name": "@aivoy/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "aivoy": "./dist/aivoy.mjs"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aivoy/config": "workspace:*",
+    "@aivoy/container": "workspace:*",
+    "@aivoy/db": "workspace:*",
+    "@aivoy/observability": "workspace:*",
+    "postgres": "^3.4.5"
+  },
+  "devDependencies": {
+    "tsup": "^8.3.5"
+  }
+}

@@ -8,7 +8,9 @@
  * Provider/model are configurable via env: SEED_PROVIDER (default grok),
  * SEED_MODEL (default grok-3-mini), SEED_BASE_URL.
  */
-import 'dotenv/config';
+import { loadEnvFiles } from '@aivoy/config';
+
+loadEnvFiles();
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../db';
 import { sealSecret, generatePublicToken } from '../lib/crypto';

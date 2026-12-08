@@ -1,4 +1,4 @@
-import type { Assistant } from '@/db/schema';
+import type { Assistant } from '@aivoy/db/schema';
 import type {
   ChatContext,
   ClientToolDef,
