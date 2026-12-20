@@ -5,7 +5,7 @@ import postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import { runMigrations } from '@aivoy/db';
 import { init } from './commands/init';
-import { runChecks } from './commands/doctor';
+import { nodeVersionCheck, runChecks, runtimeCheck } from './commands/doctor';
 import { createOutput } from './ui';
 
 function capture() {
@@ -20,6 +20,15 @@ function tempRepo() {
 }
 
 const KEY = Buffer.alloc(32, 1).toString('base64');
+
+describe('nodeVersionCheck', () => {
+  it('requires Node 22.12 or newer', () => {
+    expect(nodeVersionCheck('20.18.0')).toMatchObject({ status: 'fail', detail: 'aivoy needs Node 22.12 or newer' });
+    expect(nodeVersionCheck('22.11.0').status).toBe('fail');
+    expect(nodeVersionCheck('22.12.0').status).toBe('ok');
+    expect(nodeVersionCheck('24.1.0').status).toBe('ok');
+  });
+});
 
 describe('init', () => {
   it('writes .env with a 32-byte master key and owner-only permissions', () => {
@@ -53,16 +62,26 @@ describe('init', () => {
   });
 });
 
+describe('runtime check', () => {
+  it('warns with the fix when the runtime is down or unhealthy, and names the bus when healthy', async () => {
+    expect(await runtimeCheck('http://localhost:3040', async () => ({ reachable: false }))).toMatchObject({ status: 'warn', label: 'chat runtime not reachable', detail: expect.stringContaining('docker run aivoy runtime') });
+    expect(await runtimeCheck('http://rt:3040', async () => ({ reachable: true, status: 'down' }))).toMatchObject({ status: 'warn', label: 'chat runtime down' });
+    expect(await runtimeCheck('http://rt:3040', async () => ({ reachable: true, status: 'ok', bus: 'redis' }))).toEqual({ status: 'ok', label: 'chat runtime healthy (redis event bus)', detail: 'http://rt:3040' });
+  });
+});
+
 describe('doctor checks', () => {
   it('reports invalid config and an unreachable database as failures', async () => {
     const root = tempRepo();
-    const checks = await runChecks({ root, env: { DATABASE_URL: 'postgres://u:p@127.0.0.1:1/x', DATABASE_SSL: 'disable' }, checkDocker: () => true });
+    const checks = await runChecks({ root, env: { DATABASE_URL: 'postgres://u:p@127.0.0.1:1/x', DATABASE_SSL: 'disable' }, checkDocker: () => true, probeRuntime: async () => ({ reachable: false }) });
     const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
     expect(byLabel['configuration invalid']?.status).toBe('fail');
     expect(byLabel['configuration invalid']?.detail).toContain('AIVOY_MASTER_KEY');
     expect(byLabel['Postgres unreachable']?.status).toBe('fail');
     expect(byLabel['Postgres unreachable']?.detail).not.toContain(':p@');
     expect(byLabel['no .env']?.status).toBe('warn');
+    expect(byLabel['event bus: Postgres LISTEN/NOTIFY']?.status).toBe('ok');
+    expect(byLabel['chat runtime not reachable']?.status).toBe('warn');
   });
 
   it('skips the .env and Docker checks inside the container image', async () => {
@@ -71,6 +90,7 @@ describe('doctor checks', () => {
       root,
       env: { AIVOY_IN_CONTAINER: '1', DATABASE_URL: 'postgres://u:p@127.0.0.1:1/x', DATABASE_SSL: 'disable' },
       checkDocker: () => false,
+      probeRuntime: async () => ({ reachable: false }),
     });
     const labels = checks.map((c) => c.label);
     expect(labels).not.toContain('no .env');
@@ -95,7 +115,7 @@ describe('doctor checks', () => {
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_x',
       NEXT_PUBLIC_APP_URL: 'http://localhost:3030',
     };
-    const checks = await runChecks({ root, env, checkDocker: () => true });
+    const checks = await runChecks({ root, env, checkDocker: () => true, probeRuntime: async () => ({ reachable: true, status: 'ok', bus: 'postgres' }) });
     expect(checks.filter((c) => c.status === 'fail')).toEqual([]);
     expect(checks.map((c) => c.label)).toEqual(expect.arrayContaining(['configuration valid', 'pgvector available']));
   });

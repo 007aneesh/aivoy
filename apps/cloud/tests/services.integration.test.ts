@@ -3,6 +3,7 @@
  */
 import { ForbiddenError, type Role } from '@aivoy/core';
 import { schema, type Database } from '@aivoy/db';
+import { activeSnapshot, openCredential } from '@aivoy/runtime-core';
 import { LocalKeyProvider } from '@aivoy/secrets';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -79,8 +80,8 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       expect(row!.wrappedKey).not.toBeNull();
       expect(row!.keyId).toBe(keys.currentKeyId());
       expect(row!.encryptedKey).not.toContain('sk-test');
-      expect((await svc.openCredential(db, keys, orgId, credId))?.apiKey).toBe('sk-test-secret-123456');
-      expect(await svc.openCredential(db, keys, '00000000-0000-4000-8000-000000000000', credId)).toBeNull();
+      expect((await openCredential(db, keys, orgId, credId))?.apiKey).toBe('sk-test-secret-123456');
+      expect(await openCredential(db, keys, '00000000-0000-4000-8000-000000000000', credId)).toBeNull();
       const audit = JSON.stringify(await svc.listAudit(db, as('olive', 'owner')));
       expect(audit).toContain('credential.created');
       expect(audit).not.toContain('sk-test-secret-123456');
@@ -144,7 +145,7 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       await expect(svc.rollback(db, as('eddie', 'editor'), 'production', v1.id)).rejects.toBeInstanceOf(ForbiddenError);
       await svc.rollback(db, as('adam', 'admin'), 'production', v1.id);
       const [prod] = (await svc.listEnvironments(db, orgId)).filter((e) => e.slug === 'production');
-      const live = await svc.activeSnapshot(db, prod!.id);
+      const live = await activeSnapshot(db, prod!.id);
       expect(live?.version).toBe(1);
       expect(live?.snapshot.persona.greeting).toBe('Hi');
       expect(live?.snapshot.model?.credentialId).toBeTruthy();

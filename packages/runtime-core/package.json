@@ -1,0 +1,28 @@
+{
+  "name": "@aivoy/runtime-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aivoy/core": "workspace:*",
+    "@aivoy/db": "workspace:*",
+    "@aivoy/llm": "workspace:*",
+    "@aivoy/observability": "workspace:*",
+    "@aivoy/protocol": "workspace:*",
+    "@aivoy/secrets": "workspace:*",
+    "@opentelemetry/api": "~1.9.0",
+    "drizzle-orm": "^0.36.4",
+    "ioredis": "^6.1.1"
+  },
+  "devDependencies": {
+    "@aivoy/config": "workspace:*",
+    "postgres": "^3.4.5"
+  }
+}

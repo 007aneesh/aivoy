@@ -139,3 +139,29 @@ describe('loadEnvFiles', () => {
     expect(process.env.AIVOY_T_C).toBe('preset');
   });
 });
+
+describe('runtime scope', () => {
+  const runtimeEnv = { DATABASE_URL: fullEnv.DATABASE_URL, AIVOY_MASTER_KEY: KEY };
+
+  it('loads without console auth or a public URL, with runtime defaults', () => {
+    const c = loadConfig({ scope: 'runtime', env: runtimeEnv });
+    expect(c.runtime).toEqual({ port: 3040, url: 'http://localhost:3040', drainTimeoutMs: 25_000, maxRunMs: 120_000 });
+    expect(c.redis).toBeUndefined();
+    expect('auth' in c).toBe(false);
+  });
+
+  it('reads overrides and rejects a bad runtime URL', () => {
+    const c = loadConfig({ scope: 'runtime', env: { ...runtimeEnv, AIVOY_RUNTIME_PORT: '4000', AIVOY_RUN_MAX_MS: '5000', REDIS_URL: 'redis://cache:6379' } });
+    expect(c.runtime).toMatchObject({ port: 4000, maxRunMs: 5000 });
+    expect(c.redis).toEqual({ url: 'redis://cache:6379' });
+    expect(() => loadConfig({ scope: 'runtime', env: { ...runtimeEnv, AIVOY_RUNTIME_URL: 'not a url' } })).toThrow(/AIVOY_RUNTIME_URL must be a URL/);
+  });
+
+  it('still needs the master key: the runtime decrypts provider credentials', () => {
+    expect(() => loadConfig({ scope: 'runtime', env: { DATABASE_URL: fullEnv.DATABASE_URL } })).toThrow(/AIVOY_MASTER_KEY is required/);
+  });
+
+  it('gives the console the runtime URL it proxies to', () => {
+    expect(loadConfig({ env: { ...fullEnv, AIVOY_RUNTIME_URL: 'http://runtime:3040' } }).runtime.url).toBe('http://runtime:3040');
+  });
+});

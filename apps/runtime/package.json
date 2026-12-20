@@ -1,0 +1,32 @@
+{
+  "name": "@aivoy/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/main.ts",
+    "start": "node dist/runtime.mjs",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aivoy/config": "workspace:*",
+    "@aivoy/container": "workspace:*",
+    "@aivoy/db": "workspace:*",
+    "@aivoy/llm": "workspace:*",
+    "@aivoy/observability": "workspace:*",
+    "@aivoy/protocol": "workspace:*",
+    "@aivoy/runtime-core": "workspace:*",
+    "@aivoy/secrets": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^5.0.1",
+    "jose": "^6.3.1",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "drizzle-orm": "^0.36.4",
+    "postgres": "^3.4.5",
+    "tsup": "^8.3.5"
+  }
+}

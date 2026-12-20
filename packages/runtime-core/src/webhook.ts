@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import type { ServerTool } from './types';
+import type { ServerTool } from './context';
 
 const TIMEOUT_MS = 15_000;
 

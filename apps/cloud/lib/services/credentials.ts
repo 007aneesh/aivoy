@@ -1,7 +1,7 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '@aivoy/db';
 import { schema } from '@aivoy/db';
-import { credentialAad, decryptSecret, encryptSecret, rewrapAll, rewrapStatus, type KeyProvider, type RewrapReport } from '@aivoy/secrets';
+import { credentialAad, encryptSecret, rewrapAll, rewrapStatus, type KeyProvider, type RewrapReport } from '@aivoy/secrets';
 import { recordAudit } from './audit';
 import { can, ServiceError, type DbOrTx, type ServiceActor } from './types';
 
@@ -87,18 +87,6 @@ export async function deleteCredential(db: Db, actor: ServiceActor, id: string):
     if (!rows.length) throw new ServiceError('Credential not found.', 404);
     await recordAudit(tx, actor, { action: 'credential.deleted', targetType: 'credential', targetId: id, metadata: rows[0] });
   });
-}
-
-/** Decrypts a credential for the chat path. Not audited: it runs on every message. */
-export async function openCredential(db: DbOrTx, keys: KeyProvider, organizationId: string, credentialId: string) {
-  const [row] = await db
-    .select()
-    .from(schema.providerCredentials)
-    .where(and(eq(schema.providerCredentials.id, credentialId), eq(schema.providerCredentials.organizationId, organizationId)))
-    .limit(1);
-  if (!row) return null;
-  const apiKey = await decryptSecret(keys, sealedOf(row), aadFor(organizationId));
-  return { credential: row, apiKey };
 }
 
 function sealedOf(row: typeof schema.providerCredentials.$inferSelect) {

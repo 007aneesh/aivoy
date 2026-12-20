@@ -91,6 +91,19 @@ export const RedisSchema = z
   .object({ url: z.string().url('REDIS_URL must be a URL') })
   .optional();
 
+/** The chat runtime (`apps/runtime`, ADR 0001). Every field has a default, so nothing new is required. */
+export const RuntimeSchema = z
+  .object({
+    port: z.coerce.number().int().min(1).max(65535).default(3040),
+    /** Where the console reaches the runtime. The console's `/embed/v1/*` routes proxy here. */
+    url: z.string().url('AIVOY_RUNTIME_URL must be a URL').default('http://localhost:3040'),
+    /** On SIGTERM, how long in-flight runs may finish before they are stopped. */
+    drainTimeoutMs: z.coerce.number().int().min(0).default(25_000),
+    /** Longest a single run may take before it is stopped. */
+    maxRunMs: z.coerce.number().int().min(1_000).default(120_000),
+  })
+  .default({});
+
 const ConfigObject = z.object({
   env: z.enum(['development', 'test', 'production']).default('development'),
   database: DatabaseSchema,
@@ -99,6 +112,7 @@ const ConfigObject = z.object({
   auth: AuthSchema,
   app: AppSchema,
   redis: RedisSchema,
+  runtime: RuntimeSchema,
 });
 
 export const ConfigSchema = ConfigObject.superRefine((c, ctx) => {
@@ -114,6 +128,7 @@ export const ConfigSchema = ConfigObject.superRefine((c, ctx) => {
 export type Config = z.infer<typeof ConfigSchema>;
 export type DatabaseConfig = z.infer<typeof DatabaseSchema>;
 export type TelemetryConfig = z.infer<typeof TelemetrySchema>;
+export type RuntimeConfig = z.infer<typeof RuntimeSchema>;
 
 /**
  * Scopes let a process validate only what it needs. `migrate` and `doctor`
@@ -125,6 +140,8 @@ export const ScopeSchemas = {
   database: ConfigObject.pick({ env: true, database: true, telemetry: true }),
   /** For `aivoy secrets` and `doctor`: the database plus the master keys, no auth provider. */
   secrets: ConfigObject.pick({ env: true, database: true, telemetry: true, secrets: true }),
+  /** For `apps/runtime`: no console auth or public URL. */
+  runtime: ConfigObject.pick({ env: true, database: true, telemetry: true, secrets: true, redis: true, runtime: true }),
 } as const;
 
 export type Scope = keyof typeof ScopeSchemas;

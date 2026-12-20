@@ -4,7 +4,7 @@ Thanks for helping. This guide covers setup, the checks your change must pass an
 
 ## Setup
 
-Needs Node 20+, pnpm 9 and Docker (or your own Postgres 16 with pgvector).
+Needs Node 22.12+, pnpm 9 and Docker (or your own Postgres 16 with pgvector).
 
 ```bash
 pnpm install

@@ -14,7 +14,7 @@ export interface Container<S extends Scope = 'full'> {
   /** Drizzle client. Same as `database.db`. */
   db: Db;
   /** Wraps credential data keys. Present only with the `full` config scope, which carries the master key. */
-  keys: S extends 'full' ? KeyProvider : null;
+  keys: S extends 'full' | 'runtime' ? KeyProvider : null;
   lifecycle: Lifecycle;
   start(): Promise<void>;
   stop(): Promise<void>;

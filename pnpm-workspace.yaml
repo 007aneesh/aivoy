@@ -1,3 +1,9 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+
+# One @opentelemetry/api copy for the whole workspace: the OpenTelemetry SDK
+# needs <1.10, and a second copy splits metrics and duplicates drizzle-orm.
+# pnpm 9 (packageManager) reads the same override from package.json.
+overrides:
+  '@opentelemetry/api': 1.9.1

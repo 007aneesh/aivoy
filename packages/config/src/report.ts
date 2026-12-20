@@ -19,6 +19,7 @@ interface ReportInput {
   auth?: { provider: string };
   app?: { publicUrl: string };
   redis?: { url: string };
+  runtime?: { port: number; url: string };
 }
 
 /**
@@ -30,11 +31,13 @@ export function describeConfig(config: ReportInput): string[] {
     `env: ${config.env}`,
     `database: ${redactUrl(config.database.url)} (${isLocalDatabaseUrl(config.database.url) ? 'local' : 'remote'}, ssl=${config.database.ssl})`,
     `cache: ${config.redis ? `redis ${redactUrl(config.redis.url)}` : 'in-process'}`,
+    `event bus: ${config.redis ? 'redis pub/sub' : 'postgres listen/notify'}`,
     `tracing: ${config.telemetry.otlpEndpoint ? `otlp ${config.telemetry.otlpEndpoint}` : 'off'}`,
     `log level: ${config.telemetry.logLevel}`,
   ];
   if (config.secrets) lines.push(`secrets: ${config.secrets.provider}`);
   if (config.auth) lines.push(`auth: ${config.auth.provider}`);
   if (config.app) lines.push(`public url: ${config.app.publicUrl}`);
+  if (config.runtime) lines.push(`runtime: ${redactUrl(config.runtime.url)} (listens on ${config.runtime.port})`);
   return lines;
 }

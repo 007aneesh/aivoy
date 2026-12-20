@@ -383,6 +383,122 @@ export const usageEvents = pgTable(
   }),
 );
 
+// --- Runtime (v2 M3) ---------------------------------------------------------
+
+export const conversationSourceEnum = pgEnum('conversation_source', ['v2', 'v1']);
+export const messageRoleEnum = pgEnum('message_role', ['user', 'assistant', 'tool']);
+export const runStatusEnum = pgEnum('run_status', ['queued', 'running', 'awaiting_client_tool', 'completed', 'failed', 'cancelled']);
+
+/**
+ * A server-side conversation. It keeps answering with the version it started
+ * on only for the run in flight; each new run reads the environment's active
+ * version. `session_id` is the anonymous session; M3b links end users.
+ */
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    keyId: uuid('key_id').references(() => publishableKeys.id, { onDelete: 'set null' }),
+    sessionId: text('session_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationTimeIdx: index('conversations_organization_time_idx').on(t.organizationId, t.createdAt),
+  }),
+);
+
+/**
+ * Turns in model form, in order. `content` holds the text, tool calls or tool
+ * result for its role; the protocol's display parts are projected from it.
+ */
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    role: messageRoleEnum('role').notNull(),
+    content: jsonb('content').notNull(),
+    runId: uuid('run_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    conversationSeqIdx: uniqueIndex('messages_conversation_seq_idx').on(t.conversationId, t.seq),
+  }),
+);
+
+/**
+ * One agent run per user message (or per v1 request). `state` holds what a
+ * paused run needs to resume on any instance: pending client tool calls and
+ * the history so far.
+ */
+export const runs = pgTable(
+  'runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+    keyId: uuid('key_id').references(() => publishableKeys.id, { onDelete: 'set null' }),
+    versionId: uuid('version_id').notNull(),
+    source: conversationSourceEnum('source').notNull(),
+    status: runStatusEnum('status').notNull().default('queued'),
+    stopReason: text('stop_reason'),
+    errorCode: text('error_code'),
+    provider: text('provider'),
+    model: text('model'),
+    steps: integer('steps').notNull().default(0),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    costMicros: bigint('cost_micros', { mode: 'number' }),
+    firstTokenMs: integer('first_token_ms'),
+    state: jsonb('state'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => ({
+    conversationTimeIdx: index('runs_conversation_time_idx').on(t.conversationId, t.createdAt),
+    organizationTimeIdx: index('runs_organization_time_idx').on(t.organizationId, t.createdAt),
+    activeIdx: index('runs_active_idx')
+      .on(t.status)
+      .where(sql`status in ('queued', 'running', 'awaiting_client_tool')`),
+    // At most one active run per conversation: a second send waits for the first to finish.
+    conversationActiveIdx: uniqueIndex('runs_conversation_active_idx')
+      .on(t.conversationId)
+      .where(sql`status in ('queued', 'running', 'awaiting_client_tool')`),
+  }),
+);
+
+/** Append-only event log of a run. `seq` is the SSE event id; resume replays from here. */
+export const runSteps = pgTable(
+  'run_steps',
+  {
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    type: text('type').notNull(),
+    payload: jsonb('payload').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'run_steps_pkey', columns: [t.runId, t.seq] }),
+  }),
+);
+
 // Row helpers for the type-safe selects in the rest of the app.
 export type Organization = typeof organizations.$inferSelect;
 export type User = typeof users.$inferSelect;
@@ -397,5 +513,9 @@ export type Assistant = typeof assistants.$inferSelect;
 export type Tool = typeof tools.$inferSelect;
 export type PublishableKey = typeof publishableKeys.$inferSelect;
 export type UsageEvent = typeof usageEvents.$inferSelect;
+export type Conversation = typeof conversations.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
+export type Run = typeof runs.$inferSelect;
+export type RunStep = typeof runSteps.$inferSelect;
 
 export const _migrationGuard = sql`-- intentionally empty`;

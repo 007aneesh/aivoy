@@ -19,6 +19,31 @@ export interface DoctorOptions {
   env?: Env;
   out: Output;
   checkDocker?: (cwd: string) => boolean;
+  /** Reads the runtime's `/api/health`. Injected by tests. */
+  probeRuntime?: (url: string) => Promise<RuntimeProbe>;
+}
+
+export type RuntimeProbe = { reachable: false } | { reachable: true; status: string; bus?: string };
+
+/** GET `<runtime>/api/health` with a short timeout. */
+export async function probeRuntime(url: string, timeoutMs = 2000): Promise<RuntimeProbe> {
+  try {
+    const res = await fetch(new URL('/api/health', url), { signal: AbortSignal.timeout(timeoutMs) });
+    const body = (await res.json().catch(() => ({}))) as { status?: string; bus?: string };
+    return { reachable: true, status: body.status ?? `http ${res.status}`, bus: body.bus };
+  } catch {
+    return { reachable: false };
+  }
+}
+
+/** The chat runtime (ADR 0001): chat answers 502 until it runs. */
+export async function runtimeCheck(url: string, probe: (url: string) => Promise<RuntimeProbe>): Promise<Check> {
+  const result = await probe(url);
+  if (!result.reachable) {
+    return { status: 'warn', label: 'chat runtime not reachable', detail: `${url}: start it with \`pnpm aivoy dev\` or \`docker run aivoy runtime\`; embeds answer 502 until it runs` };
+  }
+  if (result.status !== 'ok') return { status: 'warn', label: `chat runtime ${result.status}`, detail: `${url}/api/health; see the runtime log for the failing check` };
+  return { status: 'ok', label: `chat runtime healthy (${result.bus ?? 'unknown'} event bus)`, detail: url };
 }
 
 function tcpReachable(url: string, timeoutMs = 2000): Promise<boolean> {
@@ -61,13 +86,23 @@ async function credentialKeysCheck(sql: postgres.Sql, env: Env): Promise<Check |
   return { status: 'warn', label: `${legacy + oldKey} credential(s) need rewrapping (${parts})`, detail: 'run `pnpm aivoy secrets rewrap`' };
 }
 
+/** The oldest Node release aivoy runs on. The AI SDK and Hono need 22.12. */
+export const MIN_NODE = [22, 12] as const;
+
+export function nodeVersionCheck(version: string): Check {
+  const [major = 0, minor = 0] = version.split('.').map(Number);
+  const ok = major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
+  return ok
+    ? { status: 'ok', label: `Node ${version}` }
+    : { status: 'fail', label: `Node ${version}`, detail: `aivoy needs Node ${MIN_NODE.join('.')} or newer` };
+}
+
 /** Runs every check and returns them. Never throws. */
-export async function runChecks({ root, env = process.env, checkDocker = dockerRunning }: Omit<DoctorOptions, 'out'>): Promise<Check[]> {
+export async function runChecks({ root, env = process.env, checkDocker = dockerRunning, probeRuntime: probe = probeRuntime }: Omit<DoctorOptions, 'out'>): Promise<Check[]> {
   const checks: Check[] = [];
   const add = (c: Check) => checks.push(c);
 
-  const major = Number(process.versions.node.split('.')[0]);
-  add(major >= 20 ? { status: 'ok', label: `Node ${process.versions.node}` } : { status: 'fail', label: `Node ${process.versions.node}`, detail: 'aivoy needs Node 20 or newer' });
+  add(nodeVersionCheck(process.versions.node));
 
   // Containers get configuration from the environment, not files or a Docker daemon.
   const inContainer = env.AIVOY_IN_CONTAINER === '1';
@@ -123,9 +158,12 @@ export async function runChecks({ root, env = process.env, checkDocker = dockerR
     add(existsSync(join(root, 'packages/aivoy/dist/standalone.global.js')) ? { status: 'ok', label: 'widget bundle built' } : { status: 'warn', label: 'widget bundle not built', detail: 'run `pnpm build` (or `pnpm aivoy dev`, which builds it)' });
   }
 
+  // ADR 0002: Redis is optional; without it runs notify each other through Postgres.
+  add({ status: 'ok', label: `event bus: ${env.REDIS_URL ? 'Redis pub/sub' : 'Postgres LISTEN/NOTIFY'}`, detail: env.REDIS_URL ? undefined : 'set REDIS_URL to use Redis' });
   if (env.REDIS_URL) {
     add((await tcpReachable(env.REDIS_URL)) ? { status: 'ok', label: 'Redis reachable' } : { status: 'warn', label: 'Redis unreachable', detail: redactUrl(env.REDIS_URL) });
   }
+  add(await runtimeCheck(env.AIVOY_RUNTIME_URL || 'http://localhost:3040', probe));
   if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
     add((await tcpReachable(env.OTEL_EXPORTER_OTLP_ENDPOINT)) ? { status: 'ok', label: 'OTLP endpoint reachable' } : { status: 'warn', label: 'OTLP endpoint unreachable', detail: env.OTEL_EXPORTER_OTLP_ENDPOINT });
   }

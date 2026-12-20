@@ -7,8 +7,14 @@ role="${1:-console}"
 
 case "$role" in
   console)
+    # The image's HEALTHCHECK reads the port of the role that is running from here.
+    echo "${PORT:-3030}" > /tmp/aivoy-port
     cd /app/apps/cloud
     exec node server.js "$@"
+    ;;
+  runtime)
+    echo "${AIVOY_RUNTIME_PORT:-3040}" > /tmp/aivoy-port
+    exec node /app/runtime/runtime.mjs "$@"
     ;;
   migrate)
     exec node /app/cli/aivoy.mjs migrate "$@"
@@ -19,12 +25,12 @@ case "$role" in
   cli)
     exec node /app/cli/aivoy.mjs "$@"
     ;;
-  runtime|worker)
+  worker)
     echo "aivoy: the '$role' role arrives in a later v2 milestone (see docs/architecture/v2.md §22)." >&2
     exit 64
     ;;
   *)
-    echo "aivoy: unknown role '$role'. Roles: console, migrate, doctor, cli." >&2
+    echo "aivoy: unknown role '$role'. Roles: console, runtime, migrate, doctor, cli." >&2
     exit 64
     ;;
 esac

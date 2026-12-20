@@ -2,6 +2,8 @@
 
 Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon and Clerk. Both need Postgres 14+ (16 with pgvector recommended) and a Clerk instance for console sign-in.
 
+Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs two processes from the same image: `console` and `runtime`. The console's `/embed/v1/*` routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502.
+
 ## Configuration
 
 Every process reads the same variables. `.env.example` documents each one.
@@ -19,6 +21,13 @@ Every process reads the same variables. `.env.example` documents each one.
 | `LOG_LEVEL` | no | `debug`, `info` (default), `warn`, `error`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | OTLP/HTTP collector. Tracing is off when unset. |
 | `DATABASE_POOL_MAX` | no | Defaults to 10, or 1 on Vercel. |
+| `AIVOY_RUNTIME_URL` | console | Where the console reaches the runtime. Default `http://localhost:3040`. |
+| `AIVOY_RUNTIME_PORT` | no | Port the runtime listens on. Default 3040. |
+| `AIVOY_RUNTIME_DRAIN_MS` | no | On SIGTERM, how long in-flight runs may finish before they are stopped. Default 25000. Keep it below your orchestrator's grace period. |
+| `AIVOY_RUN_MAX_MS` | no | Longest a single run may take. Default 120000. |
+| `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`. |
+
+The runtime needs `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no Clerk keys or `NEXT_PUBLIC_*` values.
 
 Configuration is validated when a process starts. A missing or invalid value stops it with every problem listed. Run `aivoy doctor` (or the image's `doctor` role) to check a deployment's configuration and dependencies.
 
@@ -29,27 +38,34 @@ docker build -t aivoy \
   --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_... \
   --build-arg NEXT_PUBLIC_APP_URL=https://aivoy.example.com .
 
-docker run --rm --env-file .env aivoy migrate     # apply migrations, then exit
-docker run --rm --env-file .env aivoy doctor      # optional: check everything
-docker run -d -p 3030:3030 --env-file .env aivoy  # console + embed API
+docker run --rm --env-file .env aivoy migrate                  # apply migrations, then exit
+docker run -d -p 3040:3040 --env-file .env aivoy runtime       # chat runtime
+docker run -d -p 3030:3030 --env-file .env \
+  -e AIVOY_RUNTIME_URL=http://RUNTIME_HOST:3040 aivoy            # console
+docker run --rm --env-file .env aivoy doctor                   # optional: check everything
 ```
 
 | Role | Does |
 |---|---|
-| `console` (default) | Next.js console and the public `/embed/*` API on `$PORT` (3030) |
+| `console` (default) | Next.js console and the widget bundles on `$PORT` (3030). `/embed/v1/*` forwards to the runtime. |
+| `runtime` | Chat runtime on `AIVOY_RUNTIME_PORT` (3040): the v2 API (`/v2/*`) and the v1 embed API. Scale it on its own. |
 | `migrate` | Applies pending migrations and exits. Run it before each new `console` version. |
-| `doctor` | Checks configuration, database, pgvector and migrations. Exits 1 on a problem. |
+| `doctor` | Checks configuration, database, pgvector, migrations, the event bus and runtime reachability. Exits 1 on a problem. |
 | `cli <args>` | Any `aivoy` CLI command |
 
-The image runs as a non-root user, uses `tini` as PID 1, and has a `HEALTHCHECK` on `/api/live`. Point your load balancer's readiness check at `/api/health` (503 when the database is unreachable).
+The image runs as a non-root user, uses `tini` as PID 1, and has a `HEALTHCHECK` on `/api/live` of the role it runs. Point your load balancer's readiness check at `/api/health` (503 when the database, or for the runtime the event bus, is unreachable).
+
+On SIGTERM the runtime stops accepting connections, lets in-flight runs finish for up to `AIVOY_RUNTIME_DRAIN_MS`, then ends the rest with a `shutdown` error the widget shows as retryable. Give the container a stop timeout longer than the drain (`docker stop -t 30`, or `terminationGracePeriodSeconds: 30` on Kubernetes). A client whose stream was cut reconnects to any instance with `Last-Event-ID`.
+
+Runs are spread across runtime instances by the load balancer. No sticky sessions are needed: every run's events are in Postgres, and the event bus tells the instance a client is connected to when new ones arrive.
 
 To try the whole stack locally:
 
 ```bash
-docker compose --profile app up --build   # Postgres, migrate, console
+docker compose --profile app up --build   # Postgres, migrate, runtime, console
 ```
 
-On Kubernetes, run `migrate` as a Job (or init container) per release and `console` as a Deployment with `/api/live` as the liveness probe and `/api/health` as the readiness probe.
+On Kubernetes, run `migrate` as a Job (or init container) per release, and `console` and `runtime` as separate Deployments, each with `/api/live` as the liveness probe and `/api/health` as the readiness probe.
 
 ## Vercel + Neon + Clerk
 
@@ -58,9 +74,10 @@ On Kubernetes, run `migrate` as a Job (or init container) per release and `conso
    DATABASE_URL='postgres://...neon...' pnpm aivoy migrate
    ```
 2. Import the repo into Vercel with root directory `apps/cloud`. `vercel.json` installs from the repo root and builds with `turbo run build --filter=@aivoy/cloud`, which builds the widget bundle first.
-3. Add the variables from the table above and deploy.
+3. Run the `runtime` container on a host for long-lived processes (Fly.io, Render, Railway, ECS, Kubernetes) with the same `DATABASE_URL` and `AIVOY_MASTER_KEY`.
+4. Add the variables from the table above to Vercel, with `AIVOY_RUNTIME_URL` set to the runtime's URL, and deploy.
 
-Streaming chats are long-lived function invocations. Hobby's execution limit is too small for production; use Pro.
+Vercel forwards `/embed/v1/chat` to the runtime, so each chat is still one long-lived function invocation on Vercel. Hobby's execution limit is too small for production; use Pro, or point v2 clients at the runtime directly.
 
 Run `pnpm aivoy migrate` against the production database whenever `packages/db/migrations` gains a file, before deploying the code that needs it.
 
@@ -80,9 +97,11 @@ curl https://YOUR-HOST/api/live
 curl https://YOUR-HOST/api/health
 curl -I https://YOUR-HOST/embed/loader.js
 curl -I https://YOUR-HOST/embed/standalone.js
+curl https://RUNTIME-HOST/api/health
+curl -i https://YOUR-HOST/embed/v1/config
 ```
 
-All four should return 200.
+The first five should return 200. The last should return the runtime's `401` (`Missing or malformed Authorization header`): that proves the console reaches the runtime. A `502` means it does not; check `AIVOY_RUNTIME_URL`.
 
 ## Master-key rotation
 

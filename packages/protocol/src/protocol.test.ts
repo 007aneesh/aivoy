@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { ClientToolDef, RunEvent, SendMessageRequest, isTerminal, parseSse, sseFrame, type RunEvent as RunEventT } from './index';
+
+describe('SSE framing', () => {
+  const events: RunEventT[] = [
+    { type: 'run.started', runId: 'r1', conversationId: 'c1' },
+    { type: 'message.delta', text: 'line one\nline two' },
+    { type: 'run.completed', reason: 'stop', usage: { inputTokens: 3, outputTokens: 4 } },
+  ];
+
+  it('round-trips events with ids, including text containing newlines', () => {
+    const wire = events.map((e, i) => sseFrame(i + 1, e)).join('');
+    const { events: parsed, rest } = parseSse(wire);
+    expect(rest).toBe('');
+    expect(parsed).toEqual(events.map((event, i) => ({ id: i + 1, event })));
+  });
+
+  it('keeps a partial frame for the next chunk and skips keep-alive comments', () => {
+    const wire = `: keep-alive\n\n${sseFrame(1, events[0]!)}${sseFrame(2, events[1]!).slice(0, 10)}`;
+    const { events: parsed, rest } = parseSse(wire);
+    expect(parsed.map((p) => p.id)).toEqual([1]);
+    expect(rest).toBe(sseFrame(2, events[1]!).slice(0, 10));
+  });
+
+  it('marks run.completed as terminal', () => {
+    expect(events.map(isTerminal)).toEqual([false, false, true]);
+  });
+
+  it('rejects unknown event types', () => {
+    expect(RunEvent.safeParse({ type: 'message.created' }).success).toBe(false);
+  });
+});
+
+describe('requests', () => {
+  it('defaults clientTools and rejects empty text', () => {
+    expect(SendMessageRequest.parse({ text: 'hi' })).toEqual({ text: 'hi', clientTools: [] });
+    expect(SendMessageRequest.safeParse({ text: '' }).success).toBe(false);
+  });
+
+  it('accepts only tool names providers accept', () => {
+    expect(ClientToolDef.safeParse({ name: 'get_location' }).success).toBe(true);
+    expect(ClientToolDef.safeParse({ name: 'get location' }).success).toBe(false);
+  });
+});
