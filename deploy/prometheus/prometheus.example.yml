@@ -1,0 +1,19 @@
+# A minimal Prometheus setup for aivoy. Start the runtime with
+# AIVOY_METRICS_PORT=9464 and keep that port on the private network.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+rule_files:
+  - aivoy-alerts.yml
+
+scrape_configs:
+  # The alert rules expect this job name.
+  - job_name: aivoy-runtime
+    static_configs:
+      - targets: ['runtime:9464']
+
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ['alertmanager:9093']

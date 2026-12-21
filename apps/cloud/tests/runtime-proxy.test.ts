@@ -12,6 +12,7 @@ vi.mock('@/lib/container', () => ({ getContainer: () => ({ config: { runtime: { 
 
 const chat = await import('@/app/embed/v1/chat/route');
 const config = await import('@/app/embed/v1/config/route');
+const v2 = await import('@/app/embed/v2/[...path]/route');
 
 describe('embed v1 proxy', () => {
   let server: Server;
@@ -24,6 +25,11 @@ describe('embed v1 proxy', () => {
       req.on('data', (c) => (body += c));
       req.on('end', () => {
         seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+        if (req.url?.startsWith('/v2/')) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Aivoy-Run-Id': 'run_1', 'Access-Control-Expose-Headers': 'X-Aivoy-Run-Id' });
+          res.end('id: 3\nevent: message.delta\ndata: {"type":"message.delta","text":"hi"}\n\n');
+          return;
+        }
         if (req.url?.startsWith('/embed/v1/config')) {
           res.writeHead(403, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': 'https://shop.example' });
           res.end(JSON.stringify({ error: 'Origin "https://shop.example" is not allowed for this token' }));
@@ -99,5 +105,29 @@ describe('embed v1 proxy', () => {
     } finally {
       runtimeUrl = saved;
     }
+  });
+
+  it('forwards /embed/v2/* to the runtime /v2/* with the resume header and query', async () => {
+    const res = await v2.GET(
+      new Request('http://console.test/embed/v2/runs/run_1/events?after=2', { headers: { Authorization: 'Bearer tok', 'Last-Event-ID': '2', Accept: 'text/event-stream' } }),
+      { params: Promise.resolve({ path: ['runs', 'run_1', 'events'] }) },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-aivoy-run-id')).toBe('run_1');
+    expect(await res.text()).toContain('"text":"hi"');
+    const req = seen.at(-1)!;
+    expect(req.method).toBe('GET');
+    expect(req.url).toBe('/v2/runs/run_1/events?after=2');
+    expect(req.headers['last-event-id']).toBe('2');
+    expect(req.headers.authorization).toBe('Bearer tok');
+  });
+
+  it('encodes each path segment, so a crafted id cannot reach another runtime route', async () => {
+    await v2.POST(new Request('http://console.test/embed/v2/x', { method: 'POST', body: '{}' }), { params: Promise.resolve({ path: ['conversations', '..%2F..%2Fapi', 'messages'] }) });
+    expect(seen.at(-1)!.url).toBe('/v2/conversations/..%252F..%252Fapi/messages');
+    const before = seen.length;
+    const res = await v2.GET(new Request('http://console.test/embed/v2/x'), { params: Promise.resolve({ path: ['..', 'api', 'health'] }) });
+    expect(res.status).toBe(404);
+    expect(seen.length).toBe(before);
   });
 });

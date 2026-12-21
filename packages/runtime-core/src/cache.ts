@@ -1,6 +1,6 @@
-import { metrics } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 
-const meter = metrics.getMeter('aivoy.runtime');
+const meter = lazyMeter('aivoy.runtime');
 const hits = meter.createCounter('aivoy.cache.hits', { description: 'In-process cache hits, by cache' });
 const misses = meter.createCounter('aivoy.cache.misses', { description: 'In-process cache misses, by cache' });
 

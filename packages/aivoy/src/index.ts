@@ -1,6 +1,9 @@
 // Public API
 export { Concierge, type ConciergeProps } from './ui/Concierge';
-export { ConciergeProvider, type ConciergeProviderProps } from './core/ConciergeProvider';
+export { ConciergeProvider, type ConciergeProviderProps, type CloudConfig } from './core/ConciergeProvider';
+// v2 protocol: the aivoy runtime holds conversations. Pass `cloud={{ client: new V2Client({...}), storageKey }}`.
+export { V2Client, V2Error, type V2ClientOptions } from './v2/client';
+export type { V2Engine } from './v2/engine';
 export { useConcierge } from './core/useConcierge';
 export { defineTool } from './core/types';
 export type {

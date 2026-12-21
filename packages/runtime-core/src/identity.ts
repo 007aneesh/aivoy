@@ -1,12 +1,12 @@
 import { schema, type Db } from '@aivoy/db';
 import { decryptSecret, identityKeyAad, type KeyProvider } from '@aivoy/secrets';
-import { metrics } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { decodeProtectedHeader, jwtVerify } from 'jose';
 import { TtlCache } from './cache';
 import { RuntimeError } from './context';
 
-const rejected = metrics.getMeter('aivoy.runtime').createCounter('aivoy.identity.rejected', { description: 'Identity JWTs refused, by reason' });
+const rejected = lazyMeter('aivoy.runtime').createCounter('aivoy.identity.rejected', { description: 'Identity JWTs refused, by reason' });
 
 /** Who the customer's backend says the end user is. */
 export interface IdentityClaims {

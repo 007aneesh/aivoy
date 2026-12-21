@@ -71,6 +71,57 @@ jobs:
             exit 1
           fi
 
+  alerts:
+    name: Alert rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and unit-test the Prometheus rules
+        run: |
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" --entrypoint promtool prom/prometheus:v3.1.0 check config /rules/prometheus.example.yml
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" --entrypoint promtool prom/prometheus:v3.1.0 test rules /rules/aivoy-alerts.test.yml
+
+  loadtest:
+    name: Load test smoke
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: aivoy
+          POSTGRES_PASSWORD: aivoy
+          POSTGRES_DB: aivoy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aivoy -d aivoy"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://aivoy:aivoy@localhost:5432/aivoy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@aivoy/runtime
+      - run: pnpm aivoy migrate
+      # One minute at light load. The thresholds in k6/chat.js fail the job
+      # on a regression; docs/architecture/m3c-baseline.md has the numbers.
+      - name: k6 against the runtime with the mock model
+        run: |
+          export AIVOY_MASTER_KEY=$(openssl rand -base64 32)
+          DURATION=1m SESSION_RATE=10 MESSAGE_VUS=10 K6_SUMMARY=$PWD/k6-summary.json LOGS=$PWD/loadtest-logs packages/loadtest/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loadtest
+          path: |
+            k6-summary.json
+            loadtest-logs/
+          if-no-files-found: ignore
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest

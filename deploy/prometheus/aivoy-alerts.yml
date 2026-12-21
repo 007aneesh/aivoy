@@ -1,0 +1,131 @@
+# Alert rules for aivoy. Load with `rule_files` in prometheus.yml.
+#
+# The runtime serves these metrics at :$AIVOY_METRICS_PORT/metrics; scrape it
+# as job "aivoy-runtime" (see prometheus.example.yml). The console pushes its
+# metrics over OTLP; aivoy_cache_invalidation_failed_total arrives through
+# your OpenTelemetry collector's Prometheus exporter under the same name.
+#
+# Every rule has a firing and a quiet case in aivoy-alerts.test.yml:
+#   promtool test rules deploy/prometheus/aivoy-alerts.test.yml
+# The runbook for each alert is in DEPLOY.md, "Alerts".
+groups:
+  - name: aivoy-runtime
+    rules:
+      - alert: AivoyRuntimeDown
+        expr: up{job="aivoy-runtime"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "aivoy runtime {{ $labels.instance }} is not answering scrapes"
+          description: "No chat can be served by this instance. Check the process, its /api/health and its logs."
+
+      - alert: AivoyRunFailureRateHigh
+        # Budget stops are the visitor's cap, not a fault, so they are left out.
+        expr: |
+          (
+            sum(rate(aivoy_runs_total{status="failed", reason!="budget"}[5m]))
+            / sum(rate(aivoy_runs_total{status=~"completed|failed", reason!="budget"}[5m]))
+          ) > 0.05
+          and sum(rate(aivoy_runs_total[5m])) > 0.05
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of chat runs are failing"
+          description: "Look for run.failed and llm.call_failed in the runtime logs; check the model provider status and credentials."
+
+      - alert: AivoyRunsLost
+        expr: increase(aivoy_runs_lost_total[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} runs were lost in 15 minutes"
+          description: "A runtime stopped mid-run (crash, OOM kill, deploy without drain) and the sweeper failed the run. Check restarts and the shutdown timeout."
+
+      - alert: AivoyFirstTokenSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(aivoy_run_first_token_ms_bucket[10m]))) > 8000
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 time to first token is {{ $value | humanize }} ms"
+          description: "Compare with aivoy_llm_first_event_ms: if the model is slow too, it is the provider; if not, look at database latency and tool calls."
+
+      - alert: AivoyRunsStuckInFlight
+        expr: sum by (instance) (aivoy_runs_in_flight) > 0 and sum by (instance) (increase(aivoy_runs_total[15m])) == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Runs on {{ $labels.instance }} have not finished in 15 minutes"
+          description: "Runs are executing but none finished. The model calls may hang past their timeouts; take a thread dump or restart the instance."
+
+  - name: aivoy-llm
+    rules:
+      - alert: AivoyModelErrorRateHigh
+        expr: |
+          (
+            sum by (provider) (rate(aivoy_llm_calls_total{outcome!~"ok|cancelled"}[5m]))
+            / sum by (provider) (rate(aivoy_llm_calls_total[5m]))
+          ) > 0.2
+          and sum by (provider) (rate(aivoy_llm_calls_total[5m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of {{ $labels.provider }} model calls fail"
+          description: "Check the provider's status page and the outcome label for the kind of failure."
+
+      - alert: AivoyModelCredentialRejected
+        expr: sum by (provider) (increase(aivoy_llm_calls_total{outcome="auth_failed"}[10m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }} refused an aivoy credential"
+          description: "An API key was revoked, expired or ran out of credit. Replace it under Credentials in the console."
+
+      - alert: AivoyCircuitBreakerOpen
+        expr: sum by (provider) (increase(aivoy_llm_breaker_opened_total[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The circuit breaker opened for {{ $labels.provider }}"
+          description: "Repeated transient failures from this provider. Requests fail over to fallback credentials where configured."
+
+  - name: aivoy-maintenance
+    rules:
+      - alert: AivoyMaintenanceFailing
+        expr: increase(aivoy_maintenance_runs_total{outcome="failed"}[30m]) >= 2
+        labels: { severity: warning }
+        annotations:
+          summary: "Partition maintenance on {{ $labels.instance }} failed repeatedly in 30 minutes"
+          description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created and expired ones are not dropped."
+
+      - alert: AivoyMaintenanceNotRunning
+        # Every instance counts a pass, `skipped` when another holds the lock, so silence means none runs it.
+        expr: (sum(increase(aivoy_maintenance_runs_total{outcome=~"ok|skipped"}[1h])) or vector(0)) == 0 and on() (sum(up{job="aivoy-runtime"}) > 0)
+        for: 30m
+        labels: { severity: critical }
+        annotations:
+          summary: "No runtime has run partition maintenance for over an hour"
+          description: "Rows will land in the default partitions and retention stops. Check that runtimes are up and maintenance.failed in the logs."
+
+  - name: aivoy-security
+    rules:
+      - alert: AivoyRateLimitRejectionsHigh
+        expr: sum by (scope) (rate(aivoy_ratelimit_rejected_total[5m])) > 1
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }}/s requests refused by the {{ $labels.scope }} limit"
+          description: "Either abuse (look for one IP or key in the logs) or limits set too low for real traffic (raise them under Limits)."
+
+      - alert: AivoyIdentityRejectionsHigh
+        expr: sum by (reason) (rate(aivoy_identity_rejected_total[5m])) > 0.2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Identity tokens refused: {{ $labels.reason }}"
+          description: "Usually a revoked or rotated identity key still used by the customer's server, or a clock skew. A burst of `signature` is someone guessing."
+
+  - name: aivoy-console
+    rules:
+      - alert: AivoyCacheInvalidationFailing
+        expr: sum by (type) (increase(aivoy_cache_invalidation_failed_total[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The console could not publish {{ $labels.type }} cache invalidations"
+          description: "Runtimes serve stale keys or settings for up to their cache TTL (30 s to 5 min). Check the bus: Postgres or Redis reachability from the console."

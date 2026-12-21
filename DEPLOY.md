@@ -19,7 +19,8 @@ Every process reads the same variables. `.env.example` documents each one.
 | `NEXT_PUBLIC_APP_URL` | yes | Public URL of the console, e.g. `https://aivoy.example.com`. |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL` etc. | no | Defaults: `/sign-in`, `/sign-up`, `/dashboard`. |
 | `LOG_LEVEL` | no | `debug`, `info` (default), `warn`, `error`. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | OTLP/HTTP collector. Tracing is off when unset. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | OTLP/HTTP collector. When set, the runtime and console export traces and push metrics every 15 s. Off when unset. |
+| `AIVOY_METRICS_PORT` | no | Runtime only. Serves Prometheus metrics at `http://<host>:<port>/metrics`. Off when unset. Keep the port on the private network. |
 | `DATABASE_POOL_MAX` | no | Defaults to 10, or 1 on Vercel. |
 | `AIVOY_RUNTIME_URL` | console | Where the console reaches the runtime. Default `http://localhost:3040`. |
 | `AIVOY_RUNTIME_PORT` | no | Port the runtime listens on. Default 3040. |
@@ -123,6 +124,37 @@ Each provider credential is sealed with its own data key, and the master key wra
 `messages` and `run_steps` are partitioned by month (migration `0007_v2_identity_limits`). Each runtime runs a maintenance pass every 10 minutes; one instance at a time does the work under a Postgres advisory lock. It creates partitions three months ahead, drops whole months past retention, and deletes expired conversations, v1 runs, sessions and idle rate-limit buckets in batches. A failed pass logs `maintenance.failed`; `maintenance.default_partition_rows` means rows landed outside the monthly partitions, which should not happen.
 
 Migration 0007 converts both tables in place: it copies every row into the partitioned table in one transaction. Large installations should run it in a quiet period, after a backup. The migration's header lists the manual rollback steps.
+
+## Metrics and alerts
+
+The runtime records chat runs, model calls, rate-limit and identity rejections, cache hits and maintenance passes. Export them with `AIVOY_METRICS_PORT` (Prometheus scrapes the runtime) or `OTEL_EXPORTER_OTLP_ENDPOINT` (pushed to your collector). The console pushes its metrics over OTLP only.
+
+`deploy/prometheus/aivoy-alerts.yml` holds the alert rules, and `deploy/prometheus/prometheus.example.yml` a scrape config: the rules expect the runtime's job to be called `aivoy-runtime`. Route the alerts to a person or a channel with Alertmanager. Every rule has a unit test (`promtool test rules deploy/prometheus/aivoy-alerts.test.yml`), and CI fails if a rule uses a metric the code no longer records.
+
+| Alert | Severity | What to do |
+|---|---|---|
+| `AivoyRuntimeDown` | critical | The instance does not answer scrapes. Check the process, `/api/health` and its logs. |
+| `AivoyRunFailureRateHigh` | critical | Over 5 % of runs fail. Search the logs for `run.failed` and `llm.call_failed`; check the provider's status and your credentials. |
+| `AivoyModelCredentialRejected` | critical | A provider refused a key (revoked, expired, out of credit). Replace it under Credentials. |
+| `AivoyMaintenanceNotRunning` | critical | No runtime ran partition maintenance for an hour. New months get no partitions and retention stops. See `maintenance.failed`. |
+| `AivoyRunsLost` | warning | A runtime stopped mid-run. Look for restarts and OOM kills; keep `AIVOY_RUNTIME_DRAIN_MS` below the orchestrator's grace period. |
+| `AivoyFirstTokenSlow` | warning | p95 time to first token is over 8 s. Compare with `aivoy_llm_first_event_ms` to tell the provider from aivoy. |
+| `AivoyRunsStuckInFlight` | warning | Runs are executing on an instance and none finished in 15 minutes. Restart it and report the hang. |
+| `AivoyModelErrorRateHigh` | warning | Over 20 % of one provider's calls fail. The `outcome` label says how. |
+| `AivoyCircuitBreakerOpen` | warning | A provider failed repeatedly; calls go to fallback credentials where configured. |
+| `AivoyMaintenanceFailing` | warning | Two failed maintenance passes in 30 minutes. See `maintenance.failed`. |
+| `AivoyRateLimitRejectionsHigh` | warning | Over 1 refusal per second for one limit scope. Abuse from one IP or key, or limits too low for real traffic. |
+| `AivoyIdentityRejectionsHigh` | warning | Identity tokens are refused. Usually a revoked or rotated identity key still used by your server, or clock skew. |
+| `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
+
+## Load testing
+
+`packages/loadtest/run.sh` runs k6 against a runtime with a mock model server, so it measures aivoy and not a provider. See `packages/loadtest/README.md` and the baseline in `docs/architecture/m3c-baseline.md`. CI runs it for one minute on every pull request.
+
+## Upgrading to M3c
+
+- Nothing changes for existing embeds: the widget still speaks protocol v1 unless the page opts in with `data-protocol="v2"` (see the README).
+- The console forwards `/embed/v2/*` to the runtime's `/v2/*`, and its CORS preflight now allows `GET` and `Last-Event-ID`.
 
 ## Upgrading to M3b
 

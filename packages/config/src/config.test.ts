@@ -27,6 +27,12 @@ describe('loadConfig', () => {
     expect(c.app.publicUrl).toBe('https://aivoy.example.com');
   });
 
+  it('reads the Prometheus metrics port, off by default, and rejects a bad one', () => {
+    expect(loadConfig({ env: fullEnv }).telemetry.metricsPort).toBeUndefined();
+    expect(loadConfig({ env: { ...fullEnv, AIVOY_METRICS_PORT: '9464' } }).telemetry.metricsPort).toBe(9464);
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_METRICS_PORT: '70000' } })).toThrow(/metricsPort/);
+  });
+
   it('reports every problem at once', () => {
     let err: unknown;
     try {

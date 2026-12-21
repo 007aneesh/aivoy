@@ -1,9 +1,9 @@
 import 'server-only';
 import { createInvalidationPublisher, type InvalidationTarget } from '@aivoy/bus';
-import { metrics } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import { getContainer } from '@/lib/container';
 
-const failed = metrics.getMeter('aivoy.console').createCounter('aivoy.cache.invalidation_failed', { description: 'Cache invalidations the console could not publish' });
+const failed = lazyMeter('aivoy.console').createCounter('aivoy.cache.invalidation_failed', { description: 'Cache invalidations the console could not publish' });
 const holder = globalThis as unknown as { __aivoyInvalidator?: ReturnType<typeof createInvalidationPublisher> };
 
 /**

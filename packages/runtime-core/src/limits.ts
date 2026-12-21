@@ -1,13 +1,13 @@
 import { schema, type Db } from '@aivoy/db';
 import type { ErrorCode } from '@aivoy/protocol';
-import { metrics } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import { and, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
 import { TtlCache } from './cache';
 import { RuntimeError, type KeyContext } from './context';
 import type { RateLimiter } from './ratelimit';
 import { ACTIVE_STATUSES } from './store';
 
-const rejected = metrics.getMeter('aivoy.runtime').createCounter('aivoy.ratelimit.rejected', { description: 'Requests refused by a limit, by scope' });
+const rejected = lazyMeter('aivoy.runtime').createCounter('aivoy.ratelimit.rejected', { description: 'Requests refused by a limit, by scope' });
 
 /** Instance defaults (`runtime.limits` in `@aivoy/config`). */
 export interface LimitDefaults {
