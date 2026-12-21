@@ -54,6 +54,21 @@ export function envToRaw(env: Env): Record<string, unknown> {
       url: v('AIVOY_RUNTIME_URL'),
       drainTimeoutMs: v('AIVOY_RUNTIME_DRAIN_MS'),
       maxRunMs: v('AIVOY_RUN_MAX_MS'),
+      sessionMaxHours: v('AIVOY_SESSION_MAX_HOURS'),
+      trustProxy: v('AIVOY_TRUST_PROXY'),
+      limits: {
+        ipPerMinute: v('AIVOY_LIMIT_IP_PER_MIN'),
+        sessionPerMinute: v('AIVOY_LIMIT_SESSION_PER_MIN'),
+        messagesPerSession: v('AIVOY_LIMIT_MESSAGES_PER_SESSION'),
+        keySessionsPerMinute: v('AIVOY_LIMIT_KEY_SESSIONS_PER_MIN'),
+        keyPerMinute: v('AIVOY_LIMIT_KEY_PER_MIN'),
+        orgPerMinute: v('AIVOY_LIMIT_ORG_PER_MIN'),
+        orgConcurrentRuns: v('AIVOY_LIMIT_ORG_CONCURRENT_RUNS'),
+      },
+      retention: {
+        conversationDays: v('AIVOY_CONVERSATION_RETENTION_DAYS'),
+        runStepsDays: v('AIVOY_RUN_STEPS_RETENTION_DAYS'),
+      },
     },
   };
 }

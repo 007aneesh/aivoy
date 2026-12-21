@@ -63,7 +63,7 @@ async function pointEnvironment(
  * immutable version and points the environment at it. If the draft equals
  * the latest version, that version is reused instead of making a duplicate.
  */
-export async function publish(db: Db, actor: ServiceActor, environment: EnvironmentSlug, note?: string): Promise<{ versionId: string; version: number }> {
+export async function publish(db: Db, actor: ServiceActor, environment: EnvironmentSlug, note?: string): Promise<{ versionId: string; version: number; environmentId: string }> {
   can(actor, releaseActionFor(environment));
   return db.transaction(async (tx) => {
     // Serialize publishes per organization on the draft row.
@@ -107,12 +107,12 @@ export async function publish(db: Db, actor: ServiceActor, environment: Environm
     const env = await lockEnvironment(tx, actor.organizationId, environment);
     if (env.activeVersionId === versionId) throw new ServiceError(`${env.name} already runs version ${version}.`, 409);
     await pointEnvironment(tx, actor, env, versionId, 'publish', { version, changes: changes.map((c) => c.summary) });
-    return { versionId, version };
+    return { versionId, version, environmentId: env.id };
   });
 }
 
 /** Points Production at the version Development runs. */
-export async function promote(db: Db, actor: ServiceActor): Promise<{ versionId: string }> {
+export async function promote(db: Db, actor: ServiceActor): Promise<{ versionId: string; environmentId: string }> {
   can(actor, 'release.production');
   return db.transaction(async (tx) => {
     const dev = await lockEnvironment(tx, actor.organizationId, 'development');
@@ -121,14 +121,14 @@ export async function promote(db: Db, actor: ServiceActor): Promise<{ versionId:
     if (prod.activeVersionId === dev.activeVersionId) throw new ServiceError('Production already runs the same version as Development.', 409);
     const version = await assertRunnable(tx, actor.organizationId, dev.activeVersionId, 'The Development version');
     await pointEnvironment(tx, actor, prod, dev.activeVersionId, 'promote', { version });
-    return { versionId: dev.activeVersionId };
+    return { versionId: dev.activeVersionId, environmentId: prod.id };
   });
 }
 
 /** Points an environment at an earlier version of this organization's assistant. */
-export async function rollback(db: Db, actor: ServiceActor, environment: EnvironmentSlug, versionId: string): Promise<void> {
+export async function rollback(db: Db, actor: ServiceActor, environment: EnvironmentSlug, versionId: string): Promise<{ environmentId: string }> {
   can(actor, releaseActionFor(environment));
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [version] = await tx
       .select({ id: schema.assistantVersions.id, version: schema.assistantVersions.version })
       .from(schema.assistantVersions)
@@ -139,6 +139,7 @@ export async function rollback(db: Db, actor: ServiceActor, environment: Environ
     if (env.activeVersionId === versionId) throw new ServiceError(`${env.name} already runs version ${version.version}.`, 409);
     await assertRunnable(tx, actor.organizationId, versionId, `Version ${version.version}`);
     await pointEnvironment(tx, actor, env, versionId, 'rollback', { version: version.version });
+    return { environmentId: env.id };
   });
 }
 

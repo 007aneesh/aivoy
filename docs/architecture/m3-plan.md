@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | M3a built (see [As built](#m3a-as-built)); M3b and M3c planned |
+| Status | M3a built (see [As built](#m3a-as-built)); M3b built (see [M3b as built](#m3b-as-built)); M3c planned |
 | Date | 2026-12-11 |
 | Design | [v2 architecture §7, §9, §10, §13, §14, §15, §21](./v2.md#22-milestones) |
 
@@ -119,9 +119,101 @@ v1 behaviour that changed, all inside the v1 chunk shapes:
 - Invalid arguments on a client tool call go back to the model as a tool error, as for server tools, instead of an `error` chunk.
 - A webhook failure reaches the model as `{ error }` rather than `{ error: { error } }`. The webhook request itself (payload fields and `X-Aivoy-Signature`) is unchanged and covered by a contract test.
 
-## M3b: identity, rate limits, caching (outline)
+## M3b: identity, rate limits, caching
 
-Identity JWTs signed by customers with per-environment keys (`identity_signing_keys`, `kid`, rotation), session refresh, `end_users` and `sessions`. Token buckets per IP, session, key and organization, plus concurrent run limits, on Postgres and Redis. L1 snapshot cache by version id, L1/L2 key-resolution cache with release invalidation, decrypted-credential cache. Empty origin lists stop meaning "any origin". Partitioning and retention for runtime tables.
+### Decisions agreed for M3b
+
+| Question | Decision |
+|---|---|
+| Identity JWT signing | **HS256 with a secret per environment.** aivoy generates the secret, shows it once and stores it envelope-encrypted like provider credentials. The JWT header's `kid` picks the key, so two keys can be active during a rotation. `@aivoy/server` mints tokens. |
+| Empty allowed-origins list | **Server only.** A request that carries an `Origin` header is refused; a request without one (a backend calling the API) is allowed. The console and `doctor` flag such keys, because browser embeds on them stop working. |
+| Partitioning | **Now.** `messages` and `run_steps` become monthly range-partitioned tables in migration 0007, with retention that drops whole partitions. |
+| Where limits live | **Per key and per organization**, each falling back to an instance default from the environment. |
+
+### Data model (migration 0007)
+
+| Table or change | Purpose | Retention |
+|---|---|---|
+| `identity_signing_keys` | Per-environment HS256 secrets: `kid`, envelope-encrypted secret, `revoked_at`, `last_used_at`. At most two active per environment. | Kept until revoked; revoked keys are kept for the audit trail. |
+| `end_users` | Identified end users: `external_id` (the JWT `sub`), email, name, attributes, first and last seen. Unique per environment. | Kept while the organization exists. Deletion on request is a later admin API. |
+| `sessions` | Widget sessions: key, environment, end user, origin, `message_count`, absolute `expires_at`, `revoked_at`. Makes refresh, revocation and messages-per-session possible. | Deleted 7 days after `expires_at`. |
+| `organization_limits` | Per-organization overrides: messages per minute, concurrent runs, monthly message cap, daily token budget. | Lives with the organization. |
+| `publishable_keys` + 3 columns | Per-key overrides: `sessions_per_minute`, `messages_per_minute`, `messages_per_session`. | |
+| `conversations.end_user_id` | Lets an identified user see their conversations from any session. | |
+| `rate_limit_buckets` (unlogged) | Token buckets for the Postgres limiter. Unlogged: counters do not need crash safety and skip the WAL. | Rows idle for an hour are deleted. |
+| `messages`, `run_steps` partitioned | Range-partitioned by month on `conversation_created_at` and `run_created_at`. Every row of one conversation or run lands in one partition, so `(conversation_id, seq)` and `(run_id, seq)` stay unique. A default partition catches rows outside the created ranges. | Partitions older than `AIVOY_CONVERSATION_RETENTION_DAYS` (90) and `AIVOY_RUN_STEPS_RETENTION_DAYS` (30) are dropped. Conversations and v1 runs past retention are deleted in batches. |
+
+SQL functions `aivoy_ensure_partitions(table, months_ahead)` and `aivoy_drop_partitions_before(table, cutoff)` hold the partition logic. The migration and the runtime's maintenance job both call them. Maintenance runs every 10 minutes on one instance at a time (`pg_try_advisory_lock`).
+
+The migration converts the M3a tables in place: rename, create partitioned, copy, drop the old table.
+
+Rollback: drop the six new objects and three columns. Converting the partitioned tables back is a copy into plain tables; the M3a code reads both shapes.
+
+### Identity and sessions
+
+- `POST /v2/session { user?: identityJwt }`: creates a `sessions` row. A valid identity JWT upserts the end user and binds it to the session; the session token gains `uid`.
+- Identity JWT: HS256, header `kid`, claims `sub` (required), `exp` (required, at most 24 hours ahead), `iat`, optional `email`, `name` and `attributes` (an object, at most 4 KB). Errors return `identity_invalid` without saying which check failed.
+- `POST /v2/session/refresh`: takes the current token, accepted up to the session's absolute lifetime (`AIVOY_SESSION_MAX_HOURS`, 24) even after the 15-minute expiry. It may carry an identity JWT to attach a user to an anonymous session; the session's conversations are attached too. A session already bound to another user gets `identity_mismatch`.
+- `GET /v2/conversations`: the end user's conversations across sessions, or the session's own when anonymous.
+- Webhook tool calls gain `user: { id, email?, name?, attributes? }` when the session is identified. The field is additive; the signature scheme does not change.
+
+### Rate limits
+
+Token buckets: capacity is the per-minute limit, refilled evenly. Redis runs one Lua script per check; Postgres calls one plpgsql function, `aivoy_take_token`, which locks the bucket's row in the unlogged `rate_limit_buckets` table.
+
+| Scope | Applies to | Default (env) | Override |
+|---|---|---|---|
+| IP | session creation and messages | 60/min (`AIVOY_LIMIT_IP_PER_MIN`) | none |
+| Session | messages | 20/min (`AIVOY_LIMIT_SESSION_PER_MIN`) | none |
+| Session total | messages per session | 200 (`AIVOY_LIMIT_MESSAGES_PER_SESSION`) | key |
+| Key | sessions | 120/min (`AIVOY_LIMIT_KEY_SESSIONS_PER_MIN`) | key |
+| Key | messages | 600/min (`AIVOY_LIMIT_KEY_PER_MIN`) | key |
+| Organization | messages | 1200/min (`AIVOY_LIMIT_ORG_PER_MIN`) | organization |
+| Organization | concurrent runs | 100 (`AIVOY_LIMIT_ORG_CONCURRENT_RUNS`) | organization |
+| Key, organization | monthly messages, daily tokens | unlimited | key (existing columns), organization |
+
+The client IP is the socket address, or the `X-Forwarded-For` entry `AIVOY_TRUST_PROXY` hops from the right. A rejection returns 429 `rate_limited` with `Retry-After` and is counted in `aivoy.ratelimit.rejected{scope}`. v1 requests get the IP, key and organization limits.
+
+### Caches
+
+| Cache | Key | Lifetime | Invalidated by |
+|---|---|---|---|
+| Key context (key, organization, environment, limits) | token and key id | 30 s | `key:<id>`, `org:<id>` |
+| Active release | environment id | 30 s | `env:<id>` (publish, promote, rollback) |
+| Snapshot | version id | LRU 200, no expiry | never (immutable) |
+| Decrypted credential | credential id | 5 min | `cred:<id>` |
+| Identity signing key | kid | 5 min | `ikey:<environment id>` |
+| Monthly and daily usage totals | key and organization | 5 s | expiry only |
+
+All caches are in-process. The console publishes invalidations on the same bus the runtime uses: `NOTIFY` on Postgres, `PUBLISH` on Redis. The bus moves from `runtime-core` into `packages/bus` so the console can publish without loading the agent runtime. A missed invalidation is bounded by the TTL.
+
+### Monitoring
+
+New metrics: `aivoy.ratelimit.rejected{scope}`, `aivoy.cache.hits` and `aivoy.cache.misses{cache}`, `aivoy.maintenance.runs{outcome}`, `aivoy.identity.rejected{reason}`, `aivoy.cache.invalidation_failed{type}` (console). Logs: `maintenance.failed` (error), `maintenance.default_partition_rows` (warn), `identity.rejected` (warn, with the reason), `cache.invalidation_failed` (warn, console). Alert rules ship with the metrics exporter in M3c.
+
+### Tasks
+
+1. `packages/bus`: move the bus, add invalidation messages and a publish-only client for the console.
+2. Schema and migration 0007, with partition functions and the in-place conversion, tested on an M3a database with data.
+3. Rate limiter with memory, Postgres and Redis adapters; limit resolution (key, organization, default).
+4. Caches and invalidation in the runtime; console publishes on release, key, credential, limit and identity key changes.
+5. Identity keys, end users, sessions, refresh and conversation listing in the runtime; webhook `user` field.
+6. Console: identity keys under Keys, per-key limits on the key form, a Limits page for the organization, server-only key warnings.
+7. Maintenance job: partitions, retention, expired sessions, idle buckets.
+8. `@aivoy/server` (`packages/sdk-node`): `signIdentityToken`.
+9. Docs, `.env.example`, doctor, CI.
+
+## M3b as built
+
+Built as planned, with these choices made along the way:
+
+- **RBAC.** Identity keys and per-key limits use the existing `keys.manage`. Organization limits use a new `limits.manage` action; both are owner and admin.
+- **Session ids.** A `sessions` row's id is a UUID; tokens, `conversations.session_id` and responses carry `ses_<uuid>`, the M3a format. M3a session tokens have no row, so they end at the next message or refresh.
+- **Session cap response.** The per-session message cap returns 429 `budget_exceeded` (start a new session), not `rate_limited`, because waiting does not help.
+- **Invalidation from the console.** Server actions publish after their service call commits. A failed publish is logged and counted, not thrown: the change is saved and caches expire on their TTL. Scripts and the CLI do not publish; their changes appear within the TTL.
+- **Identity secret format.** `kid` is `ik_` plus 12 random characters; the secret is `isk_` plus 32 random bytes in base64url. The customer's JWT library signs with the secret string's UTF-8 bytes. The secret is sealed with the organization and `kid` as associated data, and `aivoy secrets rewrap` rewraps identity keys with credentials.
+- **Doctor.** Warns about active keys with no allowed origins, which became server-to-server only.
+- **Follower fix (M3a bug).** `followRun` used its one grace wait per follow, so a stream could end before `run.completed` when steps arrived after a quiet spell. The grace now resets whenever new steps arrive; `follow.test.ts` reproduces the old failure.
 
 ## M3c: v2 client and load test (outline)
 

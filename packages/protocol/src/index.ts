@@ -12,6 +12,8 @@ export const ERROR_CODES = [
   'invalid_request',
   'invalid_session',
   'origin_not_allowed',
+  'identity_invalid',
+  'identity_mismatch',
   'not_found',
   'rate_limited',
   'budget_exceeded',
@@ -54,11 +56,17 @@ export type PublicConfig = z.infer<typeof PublicConfig>;
 // --- Session ----------------------------------------------------------------
 
 /** `POST /v2/session`. The publishable key goes in `Authorization: Bearer`. */
+/** `POST /v2/session` and `POST /v2/session/refresh`. `user` is an identity JWT from the customer's backend. */
+export const SessionRequest = z.object({ user: z.string().min(1).max(8192).optional() }).strict();
+export type SessionRequest = z.infer<typeof SessionRequest>;
+
 export const SessionResponse = z.object({
   token: z.string(),
   sessionId: z.string(),
   expiresAt: z.string().datetime(),
   config: PublicConfig,
+  /** The identified end user (their id in the customer's system), or null for an anonymous session. */
+  user: z.object({ id: z.string() }).nullable(),
 });
 export type SessionResponse = z.infer<typeof SessionResponse>;
 
@@ -89,6 +97,12 @@ export const ConversationResponse = z.object({
   activeRunId: z.string().nullable(),
 });
 export type ConversationResponse = z.infer<typeof ConversationResponse>;
+
+/** `GET /v2/conversations`: the end user's conversations across sessions, or the session's own. Newest first. */
+export const ConversationListResponse = z.object({
+  conversations: z.array(z.object({ id: z.string(), createdAt: z.string().datetime(), lastMessageAt: z.string().datetime() })),
+});
+export type ConversationListResponse = z.infer<typeof ConversationListResponse>;
 
 /** A browser tool the widget can run, offered to the model for this message. */
 export const ClientToolDef = z.object({

@@ -25,6 +25,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@aivoy/server": "workspace:*",
     "drizzle-orm": "^0.36.4",
     "postgres": "^3.4.5",
     "tsup": "^8.3.5"

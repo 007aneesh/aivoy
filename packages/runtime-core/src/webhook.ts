@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import type { ServerTool } from './context';
+import type { EndUserScope, ServerTool } from './context';
 
 const TIMEOUT_MS = 15_000;
 
@@ -25,14 +25,16 @@ export interface WebhookResult {
 export async function invokeWebhook(
   tool: ServerTool,
   args: Record<string, unknown>,
-  ctx: { tenantId: string; tokenId: string; signingSecret: string; requestId?: string },
+  ctx: { tenantId: string; tokenId: string; signingSecret: string; requestId?: string; user?: EndUserScope | null },
   signal: AbortSignal,
 ): Promise<WebhookResult> {
+  // `user` is present only for identified sessions (M3b), so anonymous payloads are unchanged.
   const payload = JSON.stringify({
     tool: tool.name,
     args,
     tenantId: ctx.tenantId,
     tokenId: ctx.tokenId,
+    ...(ctx.user ? { user: ctx.user } : {}),
   });
 
   const ts = Math.floor(Date.now() / 1000);

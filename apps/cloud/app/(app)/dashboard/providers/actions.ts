@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { runAction, type ActionResult } from '@/lib/actions';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
+import { invalidate } from '@/lib/invalidate';
 import { createCredential, deleteCredential } from '@/lib/services';
 
 const ProviderEnum = z.enum(['openai', 'anthropic', 'gemini', 'grok', 'groq']);
@@ -65,6 +66,7 @@ export async function deleteProvider(formData: FormData): Promise<ActionResult> 
     const { actor } = await requireSession();
     const id = z.string().uuid().parse(formData.get('id'));
     await deleteCredential(getContainer().db, actor, id);
+    await invalidate({ type: 'cred', id });
     revalidatePath('/dashboard', 'layout');
     return undefined;
   });

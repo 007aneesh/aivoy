@@ -1,5 +1,5 @@
 import { isTerminal, type RunEvent } from '@aivoy/protocol';
-import type { EventBus } from './bus';
+import type { EventBus } from '@aivoy/bus';
 import { ACTIVE_STATUSES, type RunStore } from './store';
 
 export interface FollowOptions {
@@ -47,6 +47,8 @@ export async function* followRun(
         yield step;
         if (isTerminal(step.event)) return;
       }
+      // The grace wait is per quiet spell: a settled run may still be writing more than one batch.
+      if (steps.length) graceUsed = false;
       if (!steps.length) {
         const run = await store.getRun(runId);
         if (!run) return;

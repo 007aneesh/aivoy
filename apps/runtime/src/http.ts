@@ -112,3 +112,18 @@ export function afterSeqOf(lastEventId: string | undefined, after: string | unde
   if (!Number.isInteger(n) || n < 0) throw new RuntimeError('invalid_request', 'Last-Event-ID must be a non-negative integer', 400);
   return n;
 }
+
+/**
+ * The client address for rate limits. With `trustProxy` 0 it is the socket's
+ * peer and `X-Forwarded-For` is ignored, because a client can write that
+ * header itself. With N trusted proxies it is the entry the outermost proxy
+ * appended: N places from the right.
+ */
+export function clientIp(forwardedFor: string | null | undefined, socketAddress: string | null | undefined, trustProxy: number): string | null {
+  if (trustProxy > 0 && forwardedFor) {
+    const hops = forwardedFor.split(',').map((h) => h.trim()).filter(Boolean);
+    const ip = hops[hops.length - trustProxy];
+    if (ip) return ip;
+  }
+  return socketAddress ?? null;
+}

@@ -6,3 +6,5 @@ export * from './assistant';
 export * from './releases';
 export * from './credentials';
 export * from './keys';
+export * from './identity-keys';
+export * from './limits';

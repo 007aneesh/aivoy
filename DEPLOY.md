@@ -25,7 +25,12 @@ Every process reads the same variables. `.env.example` documents each one.
 | `AIVOY_RUNTIME_PORT` | no | Port the runtime listens on. Default 3040. |
 | `AIVOY_RUNTIME_DRAIN_MS` | no | On SIGTERM, how long in-flight runs may finish before they are stopped. Default 25000. Keep it below your orchestrator's grace period. |
 | `AIVOY_RUN_MAX_MS` | no | Longest a single run may take. Default 120000. |
-| `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`. |
+| `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`, and rate-limit buckets live in Redis instead of an unlogged Postgres table. The console must use the same value: it publishes cache invalidations on the same channel. |
+| `AIVOY_SESSION_MAX_HOURS` | no | How long a chat session can be refreshed after it starts. Default 24. |
+| `AIVOY_TRUST_PROXY` | no | Number of proxies in front of the runtime that append to `X-Forwarded-For`. Default 0: rate limits use the socket address and ignore the header. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. |
+| `AIVOY_LIMIT_*` | no | Instance rate-limit defaults: `IP_PER_MIN` (60), `SESSION_PER_MIN` (20), `MESSAGES_PER_SESSION` (200), `KEY_SESSIONS_PER_MIN` (120), `KEY_PER_MIN` (600), `ORG_PER_MIN` (1200), `ORG_CONCURRENT_RUNS` (100). Keys and organizations override them in the console. |
+| `AIVOY_CONVERSATION_RETENTION_DAYS` | no | Conversations, their messages and v1 runs older than this are deleted. Default 90. |
+| `AIVOY_RUN_STEPS_RETENTION_DAYS` | no | Run event logs (used to resume streams) older than this are dropped by month. Default 30. |
 
 The runtime needs `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no Clerk keys or `NEXT_PUBLIC_*` values.
 
@@ -110,7 +115,19 @@ Each provider credential is sealed with its own data key, and the master key wra
 1. Generate a new key: `openssl rand -base64 32`.
 2. Set `AIVOY_MASTER_KEY` to the new key and add the old one to `AIVOY_MASTER_KEYS_PREVIOUS`. Deploy. Every process can now read both.
 3. Run `pnpm aivoy secrets rewrap` (Docker: `docker run --rm --env-file .env aivoy cli secrets rewrap`). Use `--dry-run` first to see the counts. The command is safe to run again.
+   The command also rewraps identity signing keys.
 4. `pnpm aivoy doctor` reports `credentials use the current master key` when nothing is left. Remove the old key from `AIVOY_MASTER_KEYS_PREVIOUS` and deploy again.
+
+## Partitions and retention
+
+`messages` and `run_steps` are partitioned by month (migration `0007_v2_identity_limits`). Each runtime runs a maintenance pass every 10 minutes; one instance at a time does the work under a Postgres advisory lock. It creates partitions three months ahead, drops whole months past retention, and deletes expired conversations, v1 runs, sessions and idle rate-limit buckets in batches. A failed pass logs `maintenance.failed`; `maintenance.default_partition_rows` means rows landed outside the monthly partitions, which should not happen.
+
+Migration 0007 converts both tables in place: it copies every row into the partitioned table in one transaction. Large installations should run it in a quiet period, after a backup. The migration's header lists the manual rollback steps.
+
+## Upgrading to M3b
+
+- A key with no allowed origins is now server-to-server only: the runtime refuses requests that carry an `Origin` header. Before, it accepted any origin. `aivoy doctor` lists such keys; add your site origins under Keys if a page embeds them.
+- Sessions started before the upgrade end; the widget starts a new one.
 
 ## Upgrading from v1
 

@@ -5,7 +5,9 @@
 import { randomBytes } from 'node:crypto';
 import { createDatabase, runMigrations, schema, type Database } from '@aivoy/db';
 import { ModelError, type ModelEvent, type ModelPort, type ModelRequest } from '@aivoy/llm';
+import { createKeyProvider, credentialAad, encryptSecret, generateIdentityKey, type KeyProvider } from '@aivoy/secrets';
 import { createLogger } from '@aivoy/observability';
+import { eq } from 'drizzle-orm';
 import postgres from 'postgres';
 import type { ChatContext, ServerTool } from './context';
 
@@ -48,6 +50,7 @@ export async function seedContext(database: Database, over: { perTurnTokenCap?: 
     key: key!,
     organization: organization!,
     environment: { id: environment!.id, slug: environment!.slug, name: environment!.name },
+    limits: null,
     release: { versionId: crypto.randomUUID(), version: 1 },
     snapshot: {
       schemaVersion: 1,
@@ -105,4 +108,56 @@ export async function until(check: () => Promise<boolean> | boolean, timeoutMs =
     await new Promise((r) => setTimeout(r, 20));
   }
   throw new Error('condition not met in time');
+}
+
+export const testKeys: KeyProvider = createKeyProvider({ provider: 'local', masterKey: randomBytes(32).toString('base64') });
+
+/**
+ * An organization with a credential, an assistant published as version 1 to
+ * its Development environment, and a key serving it.
+ */
+export async function seedPublished(
+  database: Database,
+  over: { allowedOrigins?: string[]; key?: Partial<typeof schema.publishableKeys.$inferInsert>; apiKey?: string } = {},
+) {
+  const { db } = database;
+  const [organization] = await db.insert(schema.organizations).values({ name: 'Published Co', webhookSigningSecret: randomBytes(16).toString('hex') }).returning();
+  const orgId = organization!.id;
+  const [environment] = await db.insert(schema.environments).values({ organizationId: orgId, slug: 'development', name: 'Development' }).returning();
+  const sealed = await encryptSecret(testKeys, over.apiKey ?? 'sk-test-one', credentialAad(orgId));
+  const [credential] = await db
+    .insert(schema.providerCredentials)
+    .values({ organizationId: orgId, provider: 'openai', label: 'test', encryptedKey: sealed.ciphertext, wrappedKey: sealed.wrappedKey, keyProvider: sealed.keyProvider, keyId: sealed.keyId, model: 'gpt-4o-mini' })
+    .returning();
+  const [assistant] = await db.insert(schema.assistants).values({ organizationId: orgId }).returning();
+  const snapshot = (name: string) => ({
+    schemaVersion: 1,
+    persona: { name, avatarUrl: null, greeting: null, suggestedPrompts: [], instructions: null },
+    model: { credentialId: credential!.id, provider: 'openai', model: 'gpt-4o-mini', baseUrl: null },
+    tools: [],
+    ui: { theme: {}, enabledClientTools: [] },
+  });
+  const [v1] = await db.insert(schema.assistantVersions).values({ organizationId: orgId, assistantId: assistant!.id, version: 1, schemaVersion: 1, snapshot: snapshot('Version one') }).returning();
+  await db.update(schema.environments).set({ activeVersionId: v1!.id }).where(eq(schema.environments.id, environment!.id));
+  const [key] = await db
+    .insert(schema.publishableKeys)
+    .values({ organizationId: orgId, environmentId: environment!.id, publicToken: `pk_test_${randomBytes(8).toString('hex')}`, allowedOrigins: over.allowedOrigins ?? ['https://shop.example'], ...over.key })
+    .returning();
+  /** Publishes a new version and points the environment at it, as the console does. */
+  async function publish(name: string) {
+    const [v] = await db.insert(schema.assistantVersions).values({ organizationId: orgId, assistantId: assistant!.id, version: 2, schemaVersion: 1, snapshot: snapshot(name) }).returning();
+    await db.update(schema.environments).set({ activeVersionId: v!.id }).where(eq(schema.environments.id, environment!.id));
+    return v!;
+  }
+  return { organization: organization!, environment: environment!, credential: credential!, key: key!, publish };
+}
+
+/** An identity signing key for an environment, stored as the console stores it. Returns what the customer would copy. */
+export async function seedIdentityKey(database: Database, at: { organizationId: string; environmentId: string }, provider: KeyProvider = testKeys) {
+  const { kid, secret, sealed } = await generateIdentityKey(provider, at.organizationId);
+  const [row] = await database.db
+    .insert(schema.identitySigningKeys)
+    .values({ ...at, kid, encryptedSecret: sealed.ciphertext, wrappedKey: sealed.wrappedKey!, keyProvider: sealed.keyProvider!, keyId: sealed.keyId! })
+    .returning();
+  return { row: row!, kid, secret };
 }
