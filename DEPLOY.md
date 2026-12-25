@@ -63,6 +63,7 @@ docker run --rm --env-file .env aivoy doctor                   # optional: check
 | `console` (default) | Next.js console and the widget bundles on `$PORT` (3030). `/embed/v1/*` forwards to the runtime. |
 | `runtime` | Chat runtime on `AIVOY_RUNTIME_PORT` (3040): the v2 API (`/v2/*`) and the v1 embed API. Scale it on its own. |
 | `worker` | Ingests documents and crawls websites. Run one or more; they share the jobs. Serves only health checks, on `AIVOY_WORKER_PORT` (3050): do not expose it. |
+| `services` | Applies pending migrations, then runs `runtime` and `worker` in one container, for small deployments. Run one instance. If either process ends, the container stops so that the host restarts both. |
 | `migrate` | Applies pending migrations, prepares the job queue and exits. Run it before each new `console` version. |
 | `doctor` | Checks configuration, database, pgvector, migrations, the event bus and runtime reachability. Exits 1 on a problem. |
 | `cli <args>` | Any `aivoy` CLI command |
@@ -99,17 +100,18 @@ Run `pnpm aivoy migrate` against the production database whenever `packages/db/m
 
 ## Render
 
-`deploy/render/staging.yaml` is a [Render Blueprint](https://render.com/docs/blueprint-spec) that runs the console, runtime and worker from this repository's Dockerfile. It is a staging setup: deploys start by hand, and each service has 0.5 CPU and 512 MB.
+`deploy/render/staging.yaml` is a [Render Blueprint](https://render.com/docs/blueprint-spec) for a staging copy on Render's free plan. It runs two services from this repository's Dockerfile: the console, and `services`, which is the runtime and the worker in one container. Deploys start by hand.
 
-1. Make a database for it. With Neon, create a branch from production: a copy to rehearse the upgrade on. Do not point staging at the production database.
+1. Make a database for it. With Neon, create a branch from production: a copy to rehearse the upgrade on. Do not point staging at the production database: the first start applies all pending migrations.
 2. Copy the branch's **direct** connection string. Neon's default string goes through a connection pooler (`-pooler` in the host), which does not support `LISTEN/NOTIFY`. The runtime would start and look healthy, but instances would miss each other's events and cache invalidations.
 3. In Render, choose New > Blueprint, this repository and the branch to test, and set the Blueprint path to `deploy/render/staging.yaml`.
 4. Enter the secrets Render asks for. `AIVOY_MASTER_KEY` must be the key of the copied database, or its provider keys cannot be read.
 5. Run the [smoke test](#smoke-test-after-deploy).
 
-- **Migrations:** the runtime's pre-deploy command applies them, so deploy the runtime first after a release that adds one. On the very first deploy all three services start together. If the worker or the console stopped because the tables were missing, deploy it again.
+- **Free services sleep** after 15 minutes without requests and take a minute or more to wake. The first chat after a pause waits for that. While the runtime service sleeps, uploads and scheduled crawls wait too: open its `/api/health` to wake it. Render says not to use free services for production.
 - **Client addresses:** set `AIVOY_TRUST_PROXY` on the runtime before real traffic. With the default 0, everyone behind Render's proxy counts as one address for the rate limits.
-- **Neon compute:** the worker asks for jobs all the time, so the database never suspends. Neon counts compute per project, across branches: a staging copy that runs all month uses up the free allowance production depends on. Suspend the services when you are not testing.
+- **Neon compute:** while the worker runs, the database does not suspend. Neon counts compute per project, across branches, so staging uses the same free allowance as production. Do not keep the service awake with an uptime monitor.
+- **For production** on Render, use paid services instead: separate `runtime` and `worker` services, and `migrate` as the runtime's pre-deploy command.
 
 ## Migrations
 

@@ -33,8 +33,15 @@ case "$role" in
     echo "${AIVOY_WORKER_PORT:-3050}" > /tmp/aivoy-port
     exec node /app/worker/worker.mjs "$@"
     ;;
+  services)
+    # Runtime and worker in one container, for hosts where a second always-on
+    # service costs money. Applies migrations first, so run one instance only.
+    node /app/cli/aivoy.mjs migrate
+    echo "${AIVOY_RUNTIME_PORT:-3040}" > /tmp/aivoy-port
+    exec node /app/services.mjs
+    ;;
   *)
-    echo "aivoy: unknown role '$role'. Roles: console, runtime, worker, migrate, doctor, cli." >&2
+    echo "aivoy: unknown role '$role'. Roles: console, runtime, worker, services, migrate, doctor, cli." >&2
     exit 64
     ;;
 esac

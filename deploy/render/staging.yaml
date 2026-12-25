@@ -1,9 +1,7 @@
-# Render Blueprint for a staging copy of aivoy: console, runtime and worker.
+# Render Blueprint for a staging copy of aivoy on Render's free plan: the
+# console, and one service that runs the runtime and the worker together.
 # In Render: New > Blueprint, pick this repository and branch, and set the
 # Blueprint path to deploy/render/staging.yaml. See DEPLOY.md, "Render".
-#
-# Render asks for the `sync: false` values once, on aivoy-staging-runtime and
-# aivoy-staging-console. The other services copy them from there.
 projects:
   - name: aivoy
     environments:
@@ -13,13 +11,11 @@ projects:
             name: aivoy-staging-runtime
             runtime: docker
             region: virginia
-            plan: 0.5c-512mb
-            dockerCommand: aivoy-entrypoint runtime
-            # Migrations run before the new version starts. Not available on the free plan.
-            preDeployCommand: aivoy-entrypoint migrate
+            plan: free
+            # Applies migrations, then starts the runtime and the worker. The free
+            # plan has neither background workers nor a pre-deploy command.
+            dockerCommand: aivoy-entrypoint services
             healthCheckPath: /api/live
-            # Longer than AIVOY_RUNTIME_DRAIN_MS, so running answers can finish.
-            maxShutdownDelaySeconds: 35
             autoDeployTrigger: 'off'
             envVars:
               # The direct connection string, without "-pooler" in the host: a
@@ -37,28 +33,11 @@ projects:
               - key: AIVOY_RUNTIME_PORT
                 value: '3040'
 
-          - type: worker
-            name: aivoy-staging-worker
-            runtime: docker
-            region: virginia
-            plan: 0.5c-512mb
-            dockerCommand: aivoy-entrypoint worker
-            # Longer than AIVOY_WORKER_DRAIN_MS, so running jobs can finish.
-            maxShutdownDelaySeconds: 35
-            autoDeployTrigger: 'off'
-            envVars:
-              - key: DATABASE_URL
-                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: DATABASE_URL }
-              - key: AIVOY_MASTER_KEY
-                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: AIVOY_MASTER_KEY }
-              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }
-
           - type: web
             name: aivoy-staging-console
             runtime: docker
             region: virginia
-            plan: 0.5c-512mb
+            plan: free
             dockerCommand: aivoy-entrypoint console
             healthCheckPath: /api/live
             autoDeployTrigger: 'off'

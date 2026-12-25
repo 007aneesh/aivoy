@@ -4,6 +4,7 @@
 #   docker run aivoy console     Next.js console on :3030; /embed/v1/* forwards to the runtime
 #   docker run aivoy runtime     chat runtime (v2 API, v1 embed API) on :3040
 #   docker run aivoy worker      background jobs: ingests documents, crawls websites
+#   docker run aivoy services    migrate, then runtime and worker together, for small deployments
 #   docker run aivoy migrate     apply database migrations, then exit
 #   docker run aivoy doctor      check configuration and dependencies
 #   docker run aivoy cli <args>  any `aivoy` CLI command
@@ -55,6 +56,7 @@ COPY --from=build --chown=aivoy:aivoy /repo/apps/cli/dist/aivoy.mjs ./cli/aivoy.
 COPY --from=build --chown=aivoy:aivoy /repo/apps/runtime/dist/runtime.mjs ./runtime/runtime.mjs
 COPY --from=build --chown=aivoy:aivoy /repo/apps/worker/dist ./worker
 COPY --from=build --chown=aivoy:aivoy /repo/packages/db/migrations ./migrations
+COPY --chown=aivoy:aivoy deploy/docker/services.mjs ./services.mjs
 COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/aivoy-entrypoint
 USER aivoy
 EXPOSE 3030 3040

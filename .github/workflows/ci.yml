@@ -183,8 +183,22 @@ jobs:
           docker logs runtime 2>&1 | grep -q '"msg":"container.stopped"'
           docker stop -t 35 worker
           docker logs worker 2>&1 | grep -q '"msg":"container.stopped"'
+          # Runtime and worker in one container: both answer, both stop cleanly, and one ending ends the other.
+          docker run -d --name services --network host --env-file ci.env aivoy:ci services
+          for p in 3040 3050; do
+            for i in $(seq 1 30); do curl -sf localhost:$p/api/health && break; sleep 1; done
+            curl -sf localhost:$p/api/health
+          done
+          docker stop -t 35 services
+          test "$(docker logs services 2>&1 | grep -c '"msg":"container.stopped"')" = 2
+          test "$(docker inspect -f '{{.State.ExitCode}}' services)" = 0
+          docker start services
+          for i in $(seq 1 30); do curl -sf localhost:3050/api/live && break; sleep 1; done
+          docker exec services pkill -9 -f worker.mjs
+          test "$(timeout 40 docker wait services)" = 1
       - if: failure()
         run: |
           docker logs runtime || true
           docker logs console || true
           docker logs worker || true
+          docker logs services || true
