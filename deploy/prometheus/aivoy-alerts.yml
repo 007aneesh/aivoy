@@ -143,7 +143,33 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.provider }} refused a credential used for embeddings"
-          description: "An API key was revoked, expired or ran out of credit. Documents using it fail until it is fixed; then press Try again on them under Knowledge."
+          description: "An API key was revoked, expired or ran out of credit. Documents using it fail until it is fixed; then press Try again on them under Knowledge. Until then answers use keyword search only."
+
+      - alert: AivoyKnowledgeSearchFailing
+        # The visitor still gets an answer, without documents, so nothing looks broken from outside.
+        expr: sum(increase(aivoy_knowledge_searches_total{outcome="failed"}[10m])) > 2
+        labels: { severity: critical }
+        annotations:
+          summary: "Knowledge searches are failing"
+          description: "Assistants answer without their documents. Look for knowledge.search_failed in the runtime logs and check the database; very large collections can hit the 3 s query limit."
+
+      - alert: AivoyKnowledgeKeywordsOnly
+        expr: |
+          sum(increase(aivoy_knowledge_searches_total{outcome="keywords_only"}[10m]))
+            / sum(increase(aivoy_knowledge_searches_total[10m])) > 0.1
+          and sum(increase(aivoy_knowledge_searches_total{outcome="keywords_only"}[10m])) > 2
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of knowledge searches run without the embedding model"
+          description: "Search falls back to keywords and misses passages worded differently. Look for knowledge.search_degraded in the runtime logs and check the embedding provider's status, key and speed (limit 2 s)."
+
+      - alert: AivoyKnowledgeSearchSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(aivoy_knowledge_search_ms_bucket{stage="database"}[10m]))) > 1000
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Knowledge search queries take {{ $value | humanize }} ms at p95"
+          description: "Every automatic answer waits for them. Check database load, and that the vector index fits in memory."
 
       - alert: AivoyKnowledgeUpkeepFailing
         expr: sum by (job) (increase(aivoy_kb_jobs_total{job=~"kb.resync|kb.cleanup", outcome="failed"}[1h])) >= 2

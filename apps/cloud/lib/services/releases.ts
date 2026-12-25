@@ -4,6 +4,7 @@ import type { Db } from '@aivoy/db';
 import { schema } from '@aivoy/db';
 import { draftSnapshot } from './assistant';
 import { recordAudit } from './audit';
+import { lockCollections } from './knowledge';
 import type { EnvironmentSlug } from './organizations';
 import { can, ServiceError, type DbOrTx, type ServiceActor, type Tx } from './types';
 
@@ -17,12 +18,13 @@ async function lockEnvironment(tx: Tx, organizationId: string, slug: Environment
   return env;
 }
 
-/** Refuses a version whose credential was deleted: chat could not answer with it. Returns the version number. */
+/** Refuses a version whose credential or knowledge was deleted: it could not answer as it did. Returns the version number. */
 async function assertRunnable(tx: Tx, organizationId: string, versionId: string, label: string): Promise<number> {
   const [row] = await tx
     .select({ snapshot: schema.assistantVersions.snapshot, version: schema.assistantVersions.version })
     .from(schema.assistantVersions).where(eq(schema.assistantVersions.id, versionId)).limit(1);
-  const model = row ? parseSnapshot(row.snapshot).model : null;
+  const snapshot = row ? parseSnapshot(row.snapshot) : null;
+  const model = snapshot?.model;
   if (!model) throw new ServiceError(`${label} has no provider credential. Publish a new version instead.`, 409);
   const [cred] = await tx
     .select({ id: schema.providerCredentials.id })
@@ -30,6 +32,9 @@ async function assertRunnable(tx: Tx, organizationId: string, versionId: string,
     .where(and(eq(schema.providerCredentials.id, model.credentialId), eq(schema.providerCredentials.organizationId, organizationId)))
     .limit(1);
   if (!cred) throw new ServiceError(`${label} uses a provider credential that was deleted. Publish a new version instead.`, 409);
+  if (!(await lockCollections(tx, organizationId, snapshot?.knowledge?.collectionIds ?? []))) {
+    throw new ServiceError(`${label} searches a knowledge collection that was deleted. Publish a new version instead.`, 409);
+  }
   return row!.version;
 }
 
@@ -71,6 +76,7 @@ export async function publish(db: Db, actor: ServiceActor, environment: Environm
     if (!draft) throw new ServiceError('Save the assistant before publishing.', 409);
     const { snapshot } = await draftSnapshot(tx, actor.organizationId);
     if (!snapshot.model) throw new ServiceError('Add a provider credential before publishing.', 409);
+    if (!(await lockCollections(tx, actor.organizationId, snapshot.knowledge?.collectionIds ?? []))) throw new ServiceError('The draft searches a knowledge collection that was deleted. Save the assistant again.', 409);
 
     const [latest] = await tx
       .select()

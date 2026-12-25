@@ -6,6 +6,7 @@ import { lazyMeter } from '@aivoy/observability/metrics';
 import { runAgent, type AgentDeps, type AgentResult, type ToolOutcome } from './agent';
 import type { EventBus } from '@aivoy/bus';
 import { RuntimeError, type ChatContext, type ServerTool } from './context';
+import { knowledgeBlock, PassageBook, SEARCH_TOOL, type KnowledgePort, type Passage, type PassageBookState, type SearchOutcome } from './knowledge';
 import { buildSystemPrompt, historyBudget, toModelMessages, windowHistory } from './prompt';
 import { ActiveRunConflict, RunStore, type RunState, type StoredMessage } from './store';
 import { invokeWebhook } from './webhook';
@@ -15,6 +16,8 @@ export interface RunManagerOptions {
   bus: EventBus;
   model: ModelPort;
   logger: Logger;
+  /** Searches the knowledge base. Without it, assistants answer as if a search had failed. */
+  knowledge?: KnowledgePort;
   /** Runs a server tool. Defaults to the signed v1 webhook call. */
   invokeTool?: (ctx: ChatContext, tool: ServerTool, args: Record<string, unknown>, signal: AbortSignal, runId: string) => Promise<ToolOutcome>;
   /** Text deltas are written at most this often, or once this many characters are buffered. */
@@ -45,6 +48,8 @@ interface Launch {
   /** Last step already written, so a resumed run continues the sequence. */
   seq: number;
   isNew: boolean;
+  /** Passages seen before the run paused. */
+  passages?: PassageBookState;
 }
 
 const meter = lazyMeter('aivoy.runtime');
@@ -231,7 +236,7 @@ export class RunManager {
       state.pending.map((p) => ({ role: 'tool', callId: p.id, name: p.name, output: byId.get(p.id)!.output, isError: byId.get(p.id)!.isError })),
     );
     const seq = await this.store.lastSeq(runId);
-    this.launch({ runId, ctx, conversationId: run.conversationId, inlineHistory: null, clientTools: state.clientTools, rounds: state.rounds, seq, isNew: false });
+    this.launch({ runId, ctx, conversationId: run.conversationId, inlineHistory: null, clientTools: state.clientTools, rounds: state.rounds, seq, isNew: false, passages: state.knowledge });
     return { afterSeq: seq };
   }
 
@@ -320,6 +325,31 @@ export class RunManager {
     this.local.set(l.runId, { abort, done });
   }
 
+  /** Never fails a run: the model is told when the knowledge base is out of reach. */
+  private async search(ctx: ChatContext, log: Logger, ask: { query: string; context?: string }, maxTokens: number, signal: AbortSignal): Promise<{ outcome: SearchOutcome; passages: Passage[] }> {
+    const started = this.now();
+    let found: { outcome: SearchOutcome; passages: Passage[] };
+    try {
+      if (!this.opts.knowledge) throw new Error('this runtime has no knowledge search');
+      const { collectionIds } = ctx.snapshot.knowledge!;
+      // Long pastes: the start says what they are about.
+      const { outcome, passages } = await this.opts.knowledge.search({ organizationId: ctx.organization.id, collectionIds, query: ask.query.slice(0, 2_000), context: ask.context?.slice(0, 500), signal });
+      let room = maxTokens;
+      found = { outcome, passages: passages.filter((p) => (room -= p.tokens) >= 0) };
+    } catch (error) {
+      if (!signal.aborted) log.error('knowledge.search_failed', { error });
+      found = { outcome: 'failed', passages: [] };
+    }
+    log.info('knowledge.searched', { outcome: found.outcome, passages: found.passages.length, latencyMs: this.now() - started });
+    return found;
+  }
+
+  private async searchTool(ctx: ChatContext, log: Logger, args: Record<string, unknown>, book: PassageBook, maxTokens: number, signal: AbortSignal): Promise<ToolOutcome> {
+    if (typeof args.query !== 'string' || !args.query.trim()) return { ok: false, result: { error: 'query must be a non-empty string' } };
+    const { outcome, passages } = await this.search(ctx, log, { query: args.query }, maxTokens, signal);
+    return { ok: outcome !== 'failed', result: knowledgeBlock(outcome, passages, book) };
+  }
+
   private async execute(l: Launch, signal: AbortSignal) {
     const { ctx, runId } = l;
     const started = this.now();
@@ -327,29 +357,39 @@ export class RunManager {
     const writer = new StepWriter(runId, l.seq, this.store, this.opts.bus, this.coalesce, log, this.now);
     if (l.isNew) writer.emit({ type: 'run.started', runId, conversationId: l.conversationId });
 
+    const settings = ctx.snapshot.knowledge;
+    const passages = settings && new PassageBook(l.passages);
     let result: AgentResult;
     try {
       const stored = l.inlineHistory ?? (await this.store.history(l.conversationId!));
       const info = modelInfo(ctx.model.provider, ctx.model.model);
       const invoke = this.opts.invokeTool ?? defaultInvoke;
+      // A quarter of the context window at most, so small models keep room for the conversation.
+      const passageTokens = Math.floor(info.contextWindow / 4);
+      if (settings?.mode === 'auto' && passages!.block === null) {
+        const [latest, previous] = userTexts(stored);
+        const found = await this.search(ctx, log, { query: latest ?? '', context: previous }, passageTokens, signal);
+        passages!.block = knowledgeBlock(found.outcome, found.passages, passages!);
+      }
       const deps: AgentDeps = {
         model: this.opts.model,
         invokeTool: async (tool, args, s) => {
           const t0 = this.now();
-          const outcome = await invoke(ctx, tool, args, s, runId);
+          const outcome = tool === SEARCH_TOOL ? await this.searchTool(ctx, log, args, passages!, passageTokens, s) : await invoke(ctx, tool, args, s, runId);
           log.info('run.tool', { tool: tool.name, ok: outcome.ok, latencyMs: this.now() - t0 });
           return outcome;
         },
       };
       result = await runAgent(
         {
-          system: buildSystemPrompt(ctx.snapshot.persona),
-          history: windowHistory(toModelMessages(stored), historyBudget(info)),
+          system: buildSystemPrompt(ctx.snapshot.persona, settings),
+          history: windowHistory(toModelMessages(stored), Math.max(2_000, historyBudget(info) - Math.ceil((passages?.block?.length ?? 0) / 4))),
           model: ctx.model,
-          serverTools: ctx.tools,
+          serverTools: settings?.mode === 'tool' ? [SEARCH_TOOL, ...ctx.tools.filter((t) => t.name !== SEARCH_TOOL.name)] : ctx.tools,
           clientTools: l.clientTools,
           roundsUsed: l.rounds,
           perTurnTokenCap: ctx.key.perTurnTokenCap,
+          passages,
           signal,
         },
         deps,
@@ -403,7 +443,7 @@ export class RunManager {
         steps: result.roundsUsed,
         ...totals,
         firstTokenMs,
-        state: paused ? ({ pending: result.pending, rounds: result.roundsUsed, clientTools: l.clientTools } satisfies RunState) : null,
+        state: paused ? ({ pending: result.pending, rounds: result.roundsUsed, clientTools: l.clientTools, ...(passages ? { knowledge: passages.state } : {}) } satisfies RunState) : null,
         finishedAt: paused ? null : new Date(this.now()),
       });
       if (!paused) {
@@ -434,6 +474,11 @@ export class RunManager {
     if (status === 'failed') log.warn('run.failed', fields);
     else log.info(paused ? 'run.paused' : 'run.completed', fields);
   }
+}
+
+/** What the user said, latest first. */
+function userTexts(history: StoredMessage[]): string[] {
+  return history.flatMap((m) => (m.role === 'user' ? [m.text] : [])).reverse();
 }
 
 async function defaultInvoke(ctx: ChatContext, tool: ServerTool, args: Record<string, unknown>, signal: AbortSignal, runId: string): Promise<ToolOutcome> {

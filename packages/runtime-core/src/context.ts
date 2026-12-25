@@ -235,7 +235,7 @@ export class ContextLoader {
     } else {
       // Decrypted keys stay in this process's memory only, never in Redis or logs.
       const credentialId = snapshot.model.credentialId;
-      const opened = await this.load(this.credentials, `${key.organization.id}:${credentialId}`, async () => (await openCredential(this.db, this.keys, key.organization.id, credentialId))?.apiKey ?? null);
+      const opened = await this.apiKey(key.organization.id, credentialId);
       if (opened === null) throw missingCredential();
       apiKey = opened;
     }
@@ -248,6 +248,11 @@ export class ContextLoader {
       model: { provider: snapshot.model.provider, model: snapshot.model.model, baseUrl: snapshot.model.baseUrl, credentialId: snapshot.model.credentialId, apiKey },
       tools: snapshot.tools.map((t) => ({ id: t.id, name: t.name, description: t.description, parameters: t.inputSchema, webhookUrl: t.webhookUrl, renderAs: t.renderAs })),
     };
+  }
+
+  /** The decrypted API key of one of the organization's credentials, or null when it is gone. Cached like a chat credential. */
+  async apiKey(organizationId: string, credentialId: string): Promise<string | null> {
+    return this.load(this.credentials, `${organizationId}:${credentialId}`, async () => (await openCredential(this.db, this.keys, organizationId, credentialId))?.apiKey ?? null);
   }
 
   private async release(environmentId: string): Promise<Release | null> {

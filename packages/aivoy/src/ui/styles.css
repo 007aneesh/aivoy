@@ -317,6 +317,28 @@
 }
 @keyframes aivoy-blink { 50% { opacity: 0; } }
 
+/* ---------- Sources ---------- */
+.aivoy-cite { margin-left: 2px; font-size: 0.7em; line-height: 0; }
+.aivoy-cite a, .aivoy-cite span {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--aivoy-accent-soft);
+  color: inherit;
+  text-decoration: none;
+}
+.aivoy-cite a:hover, .aivoy-cite a:focus-visible { text-decoration: underline; }
+.aivoy-sources {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--aivoy-border);
+  font-size: 12px;
+  color: var(--aivoy-muted);
+}
+.aivoy-sources li { display: flex; gap: 6px; margin-top: 2px; overflow-wrap: anywhere; }
+.aivoy-sources__n { min-width: 1ch; font-variant-numeric: tabular-nums; }
+.aivoy-sources a { color: inherit; text-decoration: underline; }
+
 .aivoy-msg__typing {
   display: inline-flex; gap: 4px;
 }

@@ -83,4 +83,8 @@ describe.skipIf(!url)('metrics of a runtime that just started', () => {
     expect(finished.length, metrics).toBeGreaterThan(0);
     expect(finished.every((v) => v === 0)).toBe(true);
   });
+
+  it.each(['keywords_only', 'failed'])('knowledge searches: %s', (outcome) => {
+    expect(values('aivoy_knowledge_searches_total', { outcome }), metrics).toEqual([0]);
+  });
 });

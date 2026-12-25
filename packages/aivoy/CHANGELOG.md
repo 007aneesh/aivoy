@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- Answers from the knowledge base show source numbers in the text and a list of sources below it, with links for web pages. Needs a v2 server (`citation` events).
+
+### Fixed
+- A restored conversation skips message parts this version does not know, instead of showing them as a failed tool.
+
 ## [0.1.1]
 
 ### Fixed

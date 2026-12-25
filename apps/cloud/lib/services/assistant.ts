@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import { buildSnapshot, type AssistantSnapshot } from '@aivoy/core';
+import { buildSnapshot, SEARCH_TOOL_NAME, type AssistantSnapshot, type KnowledgeSettings } from '@aivoy/core';
 import type { Db } from '@aivoy/db';
 import { schema } from '@aivoy/db';
 import { recordAudit } from './audit';
+import { lockCollections } from './knowledge';
 import { can, ServiceError, type DbOrTx, type ServiceActor } from './types';
 
 export interface DraftFields {
@@ -13,6 +14,8 @@ export interface DraftFields {
   providerCredentialId: string | null;
   avatarUrl: string | null;
   theme: Record<string, unknown>;
+  /** Collections to search. Null for none; left as it is when absent. */
+  knowledge?: KnowledgeSettings | null;
 }
 
 export async function getDraft(db: DbOrTx, organizationId: string) {
@@ -32,6 +35,7 @@ export async function saveDraft(db: Db, actor: ServiceActor, fields: DraftFields
         .limit(1);
       if (!cred) throw new ServiceError('Provider credential not found.', 404);
     }
+    if (fields.knowledge && !(await lockCollections(tx, actor.organizationId, fields.knowledge.collectionIds))) throw new ServiceError('Collection not found.', 404);
     const row = { organizationId: actor.organizationId, ...fields, updatedAt: new Date(), updatedBy: actor.userId };
     await tx.insert(schema.assistants).values(row).onConflictDoUpdate({ target: schema.assistants.organizationId, set: row });
     await recordAudit(tx, actor, { action: 'assistant.draft_saved', targetType: 'assistant', metadata: { name: fields.name } });
@@ -78,6 +82,7 @@ export async function draftSnapshot(db: DbOrTx, organizationId: string): Promise
         : null,
       credential,
       tools: tools.map((t) => ({ id: t.id, name: t.name, description: t.description, inputSchema: t.inputSchema, webhookUrl: t.webhookUrl, renderAs: t.renderAs, enabled: t.enabled })),
+      knowledge: draft?.knowledge,
     }),
   };
 }
@@ -97,12 +102,17 @@ export async function listTools(db: DbOrTx, organizationId: string) {
   return db.select().from(schema.tools).where(eq(schema.tools.organizationId, organizationId)).orderBy(asc(schema.tools.name));
 }
 
+function assertToolName(name: string) {
+  if (name === SEARCH_TOOL_NAME) throw new ServiceError(`${SEARCH_TOOL_NAME} is the name of aivoy's own knowledge search. Choose another name.`, 409);
+}
+
 function isUniqueViolation(e: unknown): boolean {
   return typeof e === 'object' && e !== null && 'code' in e && (e as { code?: string }).code === '23505';
 }
 
 export async function createTool(db: Db, actor: ServiceActor, fields: ToolFields): Promise<string> {
   can(actor, 'assistant.edit');
+  assertToolName(fields.name);
   try {
     return await db.transaction(async (tx) => {
       const [row] = await tx.insert(schema.tools).values({ organizationId: actor.organizationId, ...fields }).returning({ id: schema.tools.id });
@@ -117,6 +127,7 @@ export async function createTool(db: Db, actor: ServiceActor, fields: ToolFields
 
 export async function updateTool(db: Db, actor: ServiceActor, id: string, fields: ToolFields): Promise<void> {
   can(actor, 'assistant.edit');
+  assertToolName(fields.name);
   try {
     await db.transaction(async (tx) => {
       const rows = await tx

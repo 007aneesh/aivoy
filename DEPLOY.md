@@ -144,9 +144,19 @@ The console stores an uploaded file and queues a job in one transaction. A worke
 - **Files:** a replaced or deleted file is removed from storage within 10 minutes. Files of an organization that is deleted directly in SQL stay in S3: remove `aivoy/<organization id>/` from the bucket.
 - **Crawler:** it only connects to public addresses, checked again on every connection and redirect, follows `robots.txt`, stays on one host and reads at most 500 pages per website. Restrict the worker's outbound network as well if your platform allows it.
 
+### Answering from knowledge
+
+Choose collections (at most five) and when to search on the Assistant page, then publish. A published version pins which collections it searches, not their content: a document that finishes processing is used at once.
+
+- **Cost:** automatic search makes one embedding call per message and embedding model, and adds up to 4,000 input tokens to it. Those tokens count toward the key's limits.
+- **Speed:** the visitor waits for the embedding call (2 s at most, no retries) and the database query. `aivoy_knowledge_search_ms` records both, by `stage`.
+- **What visitors see:** the title and heading of each cited source, and a link for crawled pages. Uploaded files cannot be downloaded, but their titles are visible, so name them accordingly. Anything in a chosen collection can end up in an answer.
+- **Privacy:** the visitor's message, with the start of their previous one, goes to the collection's embedding provider.
+- **Size:** collections up to 10,000 passages are compared exactly, larger ones through the vector index. Keyword search in one collection of 49,000 passages took up to 270 ms for very common words; plan for a dedicated search service well before a million.
+
 ## Metrics and alerts
 
-The runtime records chat runs, model calls, rate-limit and identity rejections, cache hits and maintenance passes; the worker records knowledge jobs, documents, embedding calls and queue delay. Export them with `AIVOY_METRICS_PORT` (Prometheus scrapes both) or `OTEL_EXPORTER_OTLP_ENDPOINT` (pushed to your collector). The console pushes its metrics over OTLP only.
+The runtime records chat runs, model calls, rate-limit and identity rejections, knowledge searches and citations, cache hits and maintenance passes; the worker records knowledge jobs, documents, embedding calls and queue delay. Export them with `AIVOY_METRICS_PORT` (Prometheus scrapes both) or `OTEL_EXPORTER_OTLP_ENDPOINT` (pushed to your collector). The console pushes its metrics over OTLP only.
 
 `deploy/prometheus/aivoy-alerts.yml` holds the alert rules, and `deploy/prometheus/prometheus.example.yml` a scrape config: the rules expect jobs called `aivoy-runtime` and `aivoy-worker`. Route the alerts to a person or a channel with Alertmanager. Every rule has a unit test (`promtool test rules deploy/prometheus/aivoy-alerts.test.yml`), and CI fails if a rule uses a metric the code no longer records.
 
@@ -168,7 +178,10 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 | `AivoyIdentityRejectionsHigh` | warning | Identity tokens are refused. Usually a revoked or rotated identity key still used by your server, or clock skew. |
 | `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
 | `AivoyWorkerDown` | critical | Uploads and crawls wait. Check the process, `/api/health` and its logs. |
-| `AivoyEmbeddingCredentialRejected` | critical | A provider refused the key a collection uses. Fix it, then press Try again on the failed documents. |
+| `AivoyEmbeddingCredentialRejected` | critical | A provider refused the key a collection uses. Fix it, then press Try again on the failed documents. Until then answers use keyword search only. |
+| `AivoyKnowledgeSearchFailing` | critical | Assistants answer without their documents. Look for `knowledge.search_failed` and check the database. |
+| `AivoyKnowledgeKeywordsOnly` | warning | Over 10 % of searches run without the embedding model. Look for `knowledge.search_degraded`; check the provider's status, key and speed. |
+| `AivoyKnowledgeSearchSlow` | warning | p95 of the search queries is over 1 s. Check database load, and that the vector index fits in memory. |
 | `AivoyIngestionFailureRateHigh` | warning | Over 20 % of document jobs fail. Look for `job.failed` in the worker logs. |
 | `AivoyKnowledgeQueueStalled` | warning | A job has waited over 10 minutes. Add workers or raise `AIVOY_WORKER_CONCURRENCY`. |
 | `AivoyKnowledgeUpkeepFailing` | warning | Scheduled crawls or file cleanup fail repeatedly. See `job.failed`. |
@@ -177,6 +190,12 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 ## Load testing
 
 `packages/loadtest/run.sh` runs k6 against a runtime with a mock model server, so it measures aivoy and not a provider. See `packages/loadtest/README.md` and the baseline in `docs/architecture/m3c-baseline.md`. CI runs it for one minute on every pull request.
+
+## Upgrading to M5b
+
+Run `aivoy migrate` before you start the new version: it adds one nullable column, `assistants.knowledge`. Published versions keep working unchanged, and assistants search nothing until you choose collections and publish.
+
+To undo: roll environments back to a version without knowledge, deploy the previous release, then `ALTER TABLE assistants DROP COLUMN knowledge`.
 
 ## Upgrading to M5a
 

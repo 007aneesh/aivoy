@@ -97,6 +97,7 @@ describe('gateway: normal streams', () => {
             { role: 'user', text: 'find stays' },
             { role: 'assistant', toolCalls: [{ id: 'c1', name: 'search', args: { q: 'goa' } }] },
             { role: 'tool', callId: 'c1', name: 'search', output: [{ id: 1 }], isError: false },
+            { role: 'tool', callId: 'c1', name: 'search', output: 'line "one"\nline two', isError: false },
           ],
           tools: [{ name: 'search', description: '', parameters: { type: 'object' } }],
         }),
@@ -105,6 +106,8 @@ describe('gateway: normal streams', () => {
     const prompt = calls[0]!.prompt as { role: string; content: unknown }[];
     expect(prompt.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
     expect(JSON.stringify(prompt[3])).toContain('"toolCallId":"c1"');
+    // Text stays text; as JSON its quotes and line breaks would reach the model escaped.
+    expect((prompt[3]!.content as { output: unknown }[])[1]!.output).toEqual({ type: 'text', value: 'line "one"\nline two' });
   });
 });
 

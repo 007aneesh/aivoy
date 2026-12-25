@@ -133,4 +133,32 @@ describe.skipIf(!TEST_DATABASE_URL)('knowledge services', () => {
     expect(actions).toEqual(expect.arrayContaining(['knowledge.collection_created', 'knowledge.document_uploaded', 'knowledge.text_saved', 'knowledge.website_added', 'knowledge.website_deleted', 'knowledge.collection_deleted']));
     expect(await db.select().from(schema.kbSources).where(eq(schema.kbSources.collectionId, docs!.id))).toEqual([]);
   });
+
+  it('keeps a collection while the draft or a live version searches it', async () => {
+    const actor = actors.acme!;
+    const used = await create(actor, 'Used');
+    const theirs = await create(actors.rival!, 'Theirs', credentials.rival!);
+    const draft = { name: 'A', greeting: null, systemPrompt: null, suggestedPrompts: [], providerCredentialId: null, avatarUrl: null, theme: {} };
+    await expect(svc.saveDraft(db, actor, { ...draft, knowledge: { collectionIds: [theirs], mode: 'auto' } })).rejects.toMatchObject({ status: 404 });
+
+    await svc.saveDraft(db, actor, { ...draft, knowledge: { collectionIds: [used], mode: 'tool' } });
+    // A caller that does not know about knowledge leaves it alone.
+    await svc.saveDraft(db, actor, draft);
+    await expect(svc.deleteCollection(db, actor, used)).rejects.toThrow('used by the assistant draft.');
+    const v1 = await svc.publish(db, actor, 'development');
+    expect((await svc.draftSnapshot(db, actor.organizationId)).snapshot.knowledge).toEqual({ collectionIds: [used], mode: 'tool' });
+
+    await svc.saveDraft(db, actor, { ...draft, knowledge: null });
+    await expect(svc.deleteCollection(db, actor, used)).rejects.toThrow('the version live in Development');
+    await svc.publish(db, actor, 'development');
+    await svc.deleteCollection(db, actor, used);
+    await expect(svc.rollback(db, actor, 'development', v1.versionId)).rejects.toThrow('collection that was deleted');
+  });
+
+  it("refuses a tool with the name of aivoy's own search", async () => {
+    const tool = { name: 'search_knowledge', description: 'x', webhookUrl: 'https://h/x', inputSchema: {}, renderAs: null, enabled: true };
+    await expect(svc.createTool(db, actors.acme!, tool)).rejects.toMatchObject({ status: 409 });
+    const id = await svc.createTool(db, actors.acme!, { ...tool, name: 'other' });
+    await expect(svc.updateTool(db, actors.acme!, id, tool)).rejects.toMatchObject({ status: 409 });
+  });
 });

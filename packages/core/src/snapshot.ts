@@ -11,6 +11,20 @@ const ToolSnapshot = z.object({
   renderAs: z.string().nullable(),
 });
 
+/** `auto` searches before every answer; `tool` lets the model decide when to search. */
+export const KNOWLEDGE_MODES = ['auto', 'tool'] as const;
+export type KnowledgeMode = (typeof KNOWLEDGE_MODES)[number];
+
+/** The built-in tool of `tool` mode. Webhook and browser tools cannot use its name. */
+export const SEARCH_TOOL_NAME = 'search_knowledge';
+
+export const KnowledgeSettings = z.object({
+  /** Pins which collections a version searches, not their content: a re-sync is live at once. */
+  collectionIds: z.array(z.string()).min(1),
+  mode: z.enum(KNOWLEDGE_MODES),
+});
+export type KnowledgeSettings = z.infer<typeof KnowledgeSettings>;
+
 /**
  * The complete, immutable configuration of one assistant version. The
  * runtime reads only this. It references the provider credential by id and
@@ -35,6 +49,8 @@ export const AssistantSnapshot = z.object({
     })
     .nullable(),
   tools: z.array(ToolSnapshot),
+  /** Absent when the assistant uses no knowledge, as in every version published before it existed. */
+  knowledge: KnowledgeSettings.optional(),
   ui: z.object({
     theme: z.record(z.unknown()),
     enabledClientTools: z.array(z.string()),
@@ -64,6 +80,7 @@ export interface DraftInput {
     renderAs: string | null;
     enabled: boolean;
   }>;
+  knowledge?: KnowledgeSettings | null;
 }
 
 const DEFAULT_NAME = 'Ask Aivoy';
@@ -100,6 +117,7 @@ export function buildSnapshot(draft: DraftInput): AssistantSnapshot {
       .filter((t) => t.enabled)
       .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
       .map(({ id, name, description, inputSchema, webhookUrl, renderAs }) => ({ id, name, description, inputSchema, webhookUrl, renderAs })),
+    ...(draft.knowledge?.collectionIds.length ? { knowledge: { collectionIds: [...new Set(draft.knowledge.collectionIds)].sort(), mode: draft.knowledge.mode } } : {}),
     ui: {
       theme: a?.theme ?? {},
       enabledClientTools: a?.enabledClientTools ?? [],
@@ -160,6 +178,9 @@ export function diffSnapshots(from: AssistantSnapshot | null, to: AssistantSnaps
   }
   for (const name of fromTools.keys()) {
     if (!toTools.has(name)) changes.push({ field: `tools.${name}`, summary: `tool ${name} removed` });
+  }
+  if (JSON.stringify(canonical(from.knowledge ?? null)) !== JSON.stringify(canonical(to.knowledge ?? null))) {
+    changes.push({ field: 'knowledge', summary: to.knowledge ? (from.knowledge ? 'knowledge changed' : 'knowledge added') : 'knowledge removed' });
   }
   if (JSON.stringify(canonical(from.ui)) !== JSON.stringify(canonical(to.ui))) {
     changes.push({ field: 'ui', summary: 'appearance changed' });

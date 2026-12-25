@@ -6,7 +6,8 @@
 import { serve } from '@hono/node-server';
 import { loadConfig, loadEnvFiles } from '@aivoy/config';
 import { createContainer } from '@aivoy/container';
-import { createGateway } from '@aivoy/llm';
+import { announceSearchMetrics, createKnowledgeSearch } from '@aivoy/knowledge/search';
+import { announceEmbeddingMetrics, createEmbedder, createGateway } from '@aivoy/llm';
 import { startTelemetry } from '@aivoy/observability/telemetry';
 import {
   ContextLoader,
@@ -46,7 +47,14 @@ async function main() {
       if (call.outcome !== 'ok') logger.warn('llm.call_failed', { ...call });
     },
   });
-  const manager = new RunManager({ db, bus, model, logger, maxWallMs: config.runtime.maxRunMs });
+  const knowledge = createKnowledgeSearch({
+    db,
+    // A visitor is waiting: one short attempt, then keywords only.
+    embedder: createEmbedder({ timeoutMs: 2_000, retry: { attempts: 0, baseMs: 0, maxMs: 0 } }),
+    apiKey: (organizationId, credentialId) => loader.apiKey(organizationId, credentialId),
+    onError: (error, stage) => logger.warn('knowledge.search_degraded', { stage, error }),
+  });
+  const manager = new RunManager({ db, bus, model, knowledge, logger, maxWallMs: config.runtime.maxRunMs });
   const app = createApp({
     bus,
     loader,
@@ -63,6 +71,8 @@ async function main() {
   });
 
   await container.start();
+  announceSearchMetrics();
+  announceEmbeddingMetrics();
   manager.start();
   const server = serve({ fetch: app.fetch, port: config.runtime.port, hostname: '0.0.0.0' }, (info) => {
     logger.info('runtime.listening', { port: info.port, bus: bus.mode, rateLimiter: limiter.mode });

@@ -177,6 +177,8 @@ export const assistants = pgTable(
       () => providerCredentials.id,
       { onDelete: 'set null' },
     ),
+    /** Which collections the draft searches, and how. Null means none. */
+    knowledge: jsonb('knowledge').$type<{ collectionIds: string[]; mode: 'auto' | 'tool' }>(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

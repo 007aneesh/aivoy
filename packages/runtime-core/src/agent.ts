@@ -1,6 +1,7 @@
 import { ModelError, type ModelEvent, type ModelMessage, type ModelPort, type ModelRef, type ProviderName, type ToolCall, type ToolSpec } from '@aivoy/llm';
 import type { ErrorCode, RunEvent, RunStopReason } from '@aivoy/protocol';
 import type { ServerTool } from './context';
+import { CitationStream, type PassageBook, type StoredCitation } from './knowledge';
 import { summarizeForModel } from './prompt';
 import type { StoredMessage } from './store';
 
@@ -39,6 +40,8 @@ export interface AgentInput {
   /** Input plus output tokens allowed for the turn. Null means no cap. */
   perTurnTokenCap: number | null;
   maxOutputTokens?: number;
+  /** Passages this turn may cite. Absent when the assistant uses no knowledge. */
+  passages?: PassageBook;
   signal: AbortSignal;
 }
 
@@ -100,6 +103,7 @@ export function stableStringify(value: unknown): string {
 
 interface StepResult {
   text: string;
+  citations: StoredCitation[];
   calls: (ToolCall & { argsError?: string })[];
 }
 
@@ -156,20 +160,24 @@ export async function runAgent(input: AgentInput, deps: AgentDeps, emit: Emit): 
   const step = async (system: string, withTools: boolean): Promise<StepResult> => {
     const calls: StepResult['calls'] = [];
     let text = '';
+    const cited = input.passages && new CitationStream(input.passages, (t) => emit({ type: 'message.delta', text: t }), (c) => emit({ type: 'citation', ...c }));
     const events: AsyncIterable<ModelEvent> = deps.model.stream({
       model: input.model,
       fallbacks: input.fallbacks,
       system,
       // A copy: the loop appends to `history` while the gateway may still read the request (retries, fallbacks).
-      messages: [...history],
+      messages: withKnowledge(history, input.passages?.block ?? null),
       tools: withTools ? tools : [],
       maxOutputTokens: input.maxOutputTokens,
       signal,
     });
     for await (const e of events) {
       if (e.type === 'text-delta') {
-        text += e.text;
-        emit({ type: 'message.delta', text: e.text });
+        if (cited) cited.push(e.text);
+        else {
+          text += e.text;
+          emit({ type: 'message.delta', text: e.text });
+        }
       } else if (e.type === 'tool-call') {
         calls.push({ id: e.id, name: e.name, args: e.args, ...(e.argsError ? { argsError: e.argsError } : {}) });
       } else if (e.type === 'usage') {
@@ -181,7 +189,8 @@ export async function runAgent(input: AgentInput, deps: AgentDeps, emit: Emit): 
         modelId = e.model;
       }
     }
-    return { text, calls };
+    cited?.end();
+    return { text: cited?.text ?? text, citations: cited?.citations ?? [], calls };
   };
 
   /** A step that retries once on context overflow with the older half of the history dropped. */
@@ -199,31 +208,32 @@ export async function runAgent(input: AgentInput, deps: AgentDeps, emit: Emit): 
   };
 
   /** Ends the turn with text: retries an empty reply once, then uses the fixed line. */
-  const answer = async (text: string): Promise<AgentResult> => {
-    let reply = text;
+  const answer = async (first: StepResult): Promise<AgentResult> => {
+    let { text: reply, citations } = first;
     if (!reply.trim()) {
       const retry = await guardedStep(input.system + EMPTY_REPLY_INSTRUCTION, false);
-      reply = retry.text;
+      ({ text: reply, citations } = retry);
       if (!reply.trim()) {
         reply = EMPTY_REPLY_FALLBACK;
         emit({ type: 'message.delta', text: reply });
       }
     }
-    out.push({ role: 'assistant', text: reply });
+    out.push(spoken(reply, citations));
     return result('stop');
   };
 
   try {
     while (rounds < MAX_TOOL_ROUNDS) {
       if (signal.aborted) return result('cancelled');
-      const { text, calls } = await guardedStep(input.system, tools.length > 0);
+      const current = await guardedStep(input.system, tools.length > 0);
+      const { text, citations, calls } = current;
       if (signal.aborted) return result('cancelled');
       if (overBudget()) {
-        if (text) out.push({ role: 'assistant', text });
+        if (text) out.push(spoken(text, citations));
         emit({ type: 'error', code: 'budget_exceeded', message: `Per-turn token budget reached (${input.perTurnTokenCap} tokens).`, retryable: false });
         return result('budget', { errorCode: 'budget_exceeded' });
       }
-      if (!calls.length) return await answer(text);
+      if (!calls.length) return await answer(current);
       rounds++;
 
       const clientCalls = calls.filter((c) => clientNames.has(c.name) && !serverByName.has(c.name));
@@ -232,7 +242,7 @@ export async function runAgent(input: AgentInput, deps: AgentDeps, emit: Emit): 
         const valid = clientCalls.filter((c) => !c.argsError);
         const invalid = clientCalls.filter((c) => c.argsError);
         const assistant: StoredMessage = { role: 'assistant', toolCalls: clientCalls.map(({ id, name, args }) => ({ id, name, args })), ...(text ? { text } : {}) };
-        out.push(assistant);
+        out.push(citations.length ? { ...assistant, citations } : assistant);
         history.push(assistant);
         for (const c of invalid) {
           const msg: StoredMessage = { role: 'tool', callId: c.id, name: c.name, output: { error: argsErrorText(c.name, c.argsError!) }, isError: true };
@@ -247,7 +257,7 @@ export async function runAgent(input: AgentInput, deps: AgentDeps, emit: Emit): 
       }
 
       const assistant: StoredMessage = { role: 'assistant', toolCalls: calls.map(({ id, name, args }) => ({ id, name, args })), ...(text ? { text } : {}) };
-      out.push(assistant);
+      out.push(citations.length ? { ...assistant, citations } : assistant);
       history.push(assistant);
 
       // Group by name and arguments; run each group once, reusing earlier results of this turn.
@@ -292,12 +302,31 @@ export async function runAgent(input: AgentInput, deps: AgentDeps, emit: Emit): 
     if (signal.aborted) return result('cancelled');
     const wrap = await guardedStep(input.system + WRAP_UP_INSTRUCTION, false);
     if (signal.aborted) return result('cancelled');
-    out.push({ role: 'assistant', text: wrap.text || EMPTY_REPLY_FALLBACK });
+    out.push(spoken(wrap.text || EMPTY_REPLY_FALLBACK, wrap.citations));
     if (!wrap.text) emit({ type: 'message.delta', text: EMPTY_REPLY_FALLBACK });
     return result('max_steps');
   } catch (error) {
     return fail(error);
   }
+}
+
+function spoken(text: string, citations: StoredCitation[]): StoredMessage {
+  return { role: 'assistant', text, ...(citations.length ? { citations } : {}) };
+}
+
+/**
+ * The request's messages: a copy, with the passages in front of the question
+ * they were found for. Not in the system prompt, for two reasons: everything
+ * after a changed system prompt misses the provider's prompt cache, and text
+ * from a crawled page should not carry the system prompt's authority.
+ */
+function withKnowledge(history: ModelMessage[], block: string | null): ModelMessage[] {
+  const messages = [...history];
+  if (!block) return messages;
+  const i = messages.map((m) => m.role).lastIndexOf('user');
+  const question = messages[i];
+  if (question?.role === 'user') messages[i] = { ...question, text: `${block}\n\n${question.text}` };
+  return messages;
 }
 
 function argsErrorText(name: string, error: string) {

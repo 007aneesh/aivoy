@@ -46,10 +46,14 @@ describe('createEmbedder', () => {
 
   it('uses a compatible endpoint, and drops the size parameter when the server rejects it', async () => {
     const s = server((call) => (call.body.dimensions ? error(400, 'dimensions is not supported') : null));
-    const r = await createEmbedder({ fetch: s.fetch }).embed({ model: { ...openai, baseUrl: 'http://ollama:11434/v1', model: 'local' }, texts: ['a'], purpose: 'document', dimensions: DIM });
-    expect(r.vectors).toEqual([vector(0)]);
+    const embedder = createEmbedder({ fetch: s.fetch });
+    const request = { model: { ...openai, baseUrl: 'http://ollama:11434/v1', model: 'local' }, texts: ['a'], purpose: 'document' as const, dimensions: DIM };
+    expect((await embedder.embed(request)).vectors).toEqual([vector(0)]);
     expect(s.calls.map((c) => c.url)).toEqual(Array(2).fill('http://ollama:11434/v1/embeddings'));
     expect(s.calls[1]!.body.dimensions).toBeUndefined();
+    // Remembered: the next question costs one call, not two.
+    await embedder.embed(request);
+    expect(s.calls).toHaveLength(3);
   });
 
   it('refuses a model with another vector size instead of storing it', async () => {
