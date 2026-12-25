@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
 #
 # One image for every aivoy role. Pick the role with the first argument:
-#   docker run aivoy console     Next.js console + public embed API on :3030
+#   docker run aivoy console     Next.js console on :3030; /embed/v1/* forwards to the runtime
+#   docker run aivoy runtime     chat runtime (v2 API, v1 embed API) on :3040
 #   docker run aivoy migrate     apply database migrations, then exit
 #   docker run aivoy doctor      check configuration and dependencies
 #   docker run aivoy cli <args>  any `aivoy` CLI command
@@ -34,7 +35,7 @@ ENV NEXT_OUTPUT=standalone \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
 RUN test -n "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" || (echo "Build arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required" && exit 1)
-RUN pnpm turbo run build --filter=@aivoy/cloud --filter=@aivoy/cli
+RUN pnpm turbo run build --filter=@aivoy/cloud --filter=@aivoy/cli --filter=@aivoy/runtime
 
 FROM node:${NODE_VERSION}-alpine AS runner
 RUN apk add --no-cache libc6-compat tini \
@@ -50,11 +51,12 @@ COPY --from=build --chown=aivoy:aivoy /repo/apps/cloud/.next/standalone ./
 COPY --from=build --chown=aivoy:aivoy /repo/apps/cloud/.next/static ./apps/cloud/.next/static
 COPY --from=build --chown=aivoy:aivoy /repo/apps/cloud/public ./apps/cloud/public
 COPY --from=build --chown=aivoy:aivoy /repo/apps/cli/dist/aivoy.mjs ./cli/aivoy.mjs
+COPY --from=build --chown=aivoy:aivoy /repo/apps/runtime/dist/runtime.mjs ./runtime/runtime.mjs
 COPY --from=build --chown=aivoy:aivoy /repo/packages/db/migrations ./migrations
 COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/aivoy-entrypoint
 USER aivoy
-EXPOSE 3030
+EXPOSE 3030 3040
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
-  CMD wget -qO- "http://127.0.0.1:${PORT}/api/live" >/dev/null || exit 1
+  CMD wget -qO- "http://127.0.0.1:$(cat /tmp/aivoy-port 2>/dev/null || echo "$PORT")/api/live" >/dev/null || exit 1
 ENTRYPOINT ["/sbin/tini", "--", "aivoy-entrypoint"]
 CMD ["console"]

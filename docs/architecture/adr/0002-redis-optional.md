@@ -26,7 +26,7 @@ Option 3.
 | Rate limits and budgets | Postgres atomic upserts on windowed counters | Lua token bucket |
 | Queue | pg-boss | BullMQ |
 | Invalidation | `LISTEN/NOTIFY` | Pub/sub |
-| Run event stream | `run_steps` + `LISTEN/NOTIFY` | Redis Streams |
+| Run event stream | `run_steps` + `LISTEN/NOTIFY` | `run_steps` + Redis pub/sub wake-ups (as built in M3a; see m3-plan.md) |
 
 ## Consequences
 

@@ -1,6 +1,5 @@
 import { and, eq, gte, sql } from 'drizzle-orm';
-import { schema } from '@aivoy/db';
-import { getContainer } from '@/lib/container';
+import { schema, type Db } from '@aivoy/db';
 
 export interface RateLimitResult {
   /** True if this request would push the key over its monthly cap. */
@@ -25,6 +24,7 @@ export interface RateLimitResult {
  * for the v1 of pricing-soft-limits; can move to Redis/atomic counters later.
  */
 export async function checkTokenRateLimit(
+  db: Db,
   keyId: string,
   organizationId: string,
   cap: number | null,
@@ -36,7 +36,7 @@ export async function checkTokenRateLimit(
   }
 
   const startOfMonth = sql`date_trunc('month', now())`;
-  const [row] = await getContainer().db
+  const [row] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(schema.usageEvents)
     .where(
@@ -79,6 +79,7 @@ export interface TokenBudgetResult {
  * monthly counter.
  */
 export async function checkTokenDailyBudget(
+  db: Db,
   keyId: string,
   organizationId: string,
   cap: number | null,
@@ -90,7 +91,7 @@ export async function checkTokenDailyBudget(
   }
 
   const startOfDay = sql`date_trunc('day', now() at time zone 'utc')`;
-  const [row] = await getContainer().db
+  const [row] = await db
     .select({
       total: sql<number>`coalesce(sum(${schema.usageEvents.inputTokens} + ${schema.usageEvents.outputTokens}), 0)::int`,
     })

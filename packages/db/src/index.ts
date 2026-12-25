@@ -18,6 +18,13 @@ export interface Database {
   ping(): Promise<number>;
   /** Closes the pool. Waits up to `timeoutSec` for in-flight queries. */
   close(timeoutSec?: number): Promise<void>;
+  /**
+   * `LISTEN` on a dedicated connection; the driver reconnects and re-listens
+   * after a drop. Resolves once listening. Call the returned function to stop.
+   */
+  listen(channel: string, onMessage: (payload: string) => void): Promise<() => Promise<void>>;
+  /** `NOTIFY channel, payload`. Payloads over 8000 bytes are rejected by Postgres. */
+  notify(channel: string, payload: string): Promise<void>;
 }
 
 export interface CreateDatabaseOptions {
@@ -56,6 +63,13 @@ export function createDatabase(config: DatabaseConfig, opts: CreateDatabaseOptio
     },
     async close(timeoutSec = 5) {
       await client.end({ timeout: timeoutSec });
+    },
+    async listen(channel, onMessage) {
+      const { unlisten } = await client.listen(channel, onMessage);
+      return unlisten;
+    },
+    async notify(channel, payload) {
+      await client.notify(channel, payload);
     },
   };
 }

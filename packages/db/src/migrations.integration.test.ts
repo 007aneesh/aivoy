@@ -54,8 +54,27 @@ describe.skipIf(!url)('migrations against Postgres', () => {
       expect(await database.ping()).toBeGreaterThanOrEqual(0);
       const rows = await database.db.select().from(schema.assistants).limit(1);
       expect(rows).toEqual([]);
+      expect(await database.db.select().from(schema.runSteps).limit(1)).toEqual([]);
     } finally {
       await database.close();
+    }
+  });
+
+  it('delivers NOTIFY payloads to a listener until it stops listening', async () => {
+    const listener = createDatabase(cfg, { serverless: true });
+    const sender = createDatabase(cfg, { serverless: true });
+    try {
+      const got: string[] = [];
+      const stop = await listener.listen('aivoy_test', (p) => got.push(p));
+      await sender.notify('aivoy_test', 'run-1:3');
+      await expect.poll(() => got).toEqual(['run-1:3']);
+      await stop();
+      await sender.notify('aivoy_test', 'run-1:4');
+      await new Promise((r) => setTimeout(r, 100));
+      expect(got).toEqual(['run-1:3']);
+    } finally {
+      await listener.close();
+      await sender.close();
     }
   });
 

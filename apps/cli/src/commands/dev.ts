@@ -15,7 +15,7 @@ export interface DevOptions {
 /**
  * One command for local development: makes sure .env exists, validates
  * config, starts Postgres, applies migrations, then runs the widget build
- * in watch mode and the console through Turborepo.
+ * in watch mode, the chat runtime and the console through Turborepo.
  */
 export async function dev({ root, out, docker = true }: DevOptions): Promise<number> {
   if (!existsSync(join(root, '.env'))) {
@@ -43,5 +43,6 @@ export async function dev({ root, out, docker = true }: DevOptions): Promise<num
   if (migrated !== 0) return migrated;
 
   out.status('info', `console on ${config.app.publicUrl}`);
-  return runForeground('pnpm', ['exec', 'turbo', 'run', 'dev', '--filter=@aivoy/cloud', '--filter=aivoy'], root);
+  out.status('info', `chat runtime on ${config.runtime.url} (${config.redis ? 'Redis' : 'Postgres'} event bus)`);
+  return runForeground('pnpm', ['exec', 'turbo', 'run', 'dev', '--filter=@aivoy/cloud', '--filter=@aivoy/runtime', '--filter=aivoy'], root);
 }

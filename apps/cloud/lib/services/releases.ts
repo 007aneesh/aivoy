@@ -245,15 +245,3 @@ export async function releaseStatus(db: DbOrTx, actor: ServiceActor): Promise<{ 
     }),
   };
 }
-
-/** The snapshot an environment serves, or null when nothing is published. Used by the chat path. */
-export async function activeSnapshot(db: DbOrTx, environmentId: string): Promise<{ versionId: string; version: number; snapshot: AssistantSnapshot } | null> {
-  const [row] = await db
-    .select({ versionId: schema.assistantVersions.id, version: schema.assistantVersions.version, snapshot: schema.assistantVersions.snapshot })
-    .from(schema.environments)
-    .innerJoin(schema.assistantVersions, eq(schema.assistantVersions.id, schema.environments.activeVersionId))
-    .where(eq(schema.environments.id, environmentId))
-    .limit(1);
-  if (!row) return null;
-  return { versionId: row.versionId, version: row.version, snapshot: parseSnapshot(row.snapshot) };
-}

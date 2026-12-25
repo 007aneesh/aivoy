@@ -33,8 +33,16 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U aivoy -d aivoy"
           --health-interval 2s --health-timeout 3s --health-retries 30
+      # ADR 0002: the event bus tests run on Postgres and on Redis.
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://aivoy:aivoy@localhost:5432/aivoy
+      TEST_REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -99,10 +107,23 @@ jobs:
           ENV
           docker run --rm --network host --env-file ci.env aivoy:ci migrate
           docker run --rm --network host --env-file ci.env aivoy:ci doctor
+          docker run -d --name runtime --network host --env-file ci.env aivoy:ci runtime
+          for i in $(seq 1 30); do curl -sf localhost:3040/api/live && break; sleep 1; done
+          curl -sf localhost:3040/api/health | grep -q '"bus":"postgres"'
           docker run -d --name console --network host --env-file ci.env aivoy:ci console
           for i in $(seq 1 30); do curl -sf localhost:3030/api/live && break; sleep 1; done
           curl -sf localhost:3030/api/health
           curl -sf -o /dev/null localhost:3030/embed/standalone.js
           curl -sf -o /dev/null localhost:3030/embed/loader.js
+          # The console forwards /embed/v1/* to the runtime: an unauthenticated call gets the runtime's 401.
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3030/embed/v1/config)" = 401
+          for c in runtime console; do
+            for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] && break; sleep 2; done
+            [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] || { echo "::error::$c health check is not healthy"; exit 1; }
+          done
+          docker stop -t 30 runtime
+          docker logs runtime 2>&1 | grep -q '"msg":"container.stopped"'
       - if: failure()
-        run: docker logs console || true
+        run: |
+          docker logs runtime || true
+          docker logs console || true

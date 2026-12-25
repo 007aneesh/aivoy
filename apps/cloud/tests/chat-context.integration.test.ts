@@ -1,27 +1,34 @@
 /**
- * The chat path reads the active published version of the key's environment.
- * Needs TEST_DATABASE_URL; skipped when unset.
+ * The chat path (in @aivoy/runtime-core, run by apps/runtime) reads the
+ * active published version of the key's environment, as the console's
+ * release services write it. Needs TEST_DATABASE_URL; skipped when unset.
  */
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { schema, type Database } from '@aivoy/db';
 import { LocalKeyProvider } from '@aivoy/secrets';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ChatAuthError, loadChatContext } from '@/lib/chat/tokenContext';
+import { loadChatContext as loadForKey, parseBearer, resolveKey, RuntimeError } from '@aivoy/runtime-core';
 import * as svc from '@/lib/services';
 import { freshDatabase, TEST_DATABASE_URL } from './helpers/testDb';
 
 const masterKey = Buffer.alloc(32, 4).toString('base64');
 const keys = new LocalKeyProvider({ masterKey });
 
+/** Key lookup plus context load, as the runtime's routes do it. */
+async function loadChatContext(db: Database['db'], keyProvider: LocalKeyProvider, authorization: string | null, origin: string | null, opts?: { decrypt?: boolean }) {
+  const key = await resolveKey(db, parseBearer(authorization), origin);
+  return loadForKey(db, keyProvider, key, opts);
+}
+
 async function expectChatError(p: Promise<unknown>, status: number, message: RegExp) {
   const err = await p.then(
     () => null,
     (e: unknown) => e,
   );
-  expect(err).toBeInstanceOf(ChatAuthError);
-  expect((err as ChatAuthError).status).toBe(status);
-  expect((err as ChatAuthError).message).toMatch(message);
+  expect(err).toBeInstanceOf(RuntimeError);
+  expect((err as RuntimeError).status).toBe(status);
+  expect((err as RuntimeError).message).toMatch(message);
 }
 
 describe.skipIf(!TEST_DATABASE_URL)('chat context', () => {
@@ -66,8 +73,8 @@ describe.skipIf(!TEST_DATABASE_URL)('chat context', () => {
     expect(ctx.release.version).toBe(1);
     expect(ctx.snapshot.persona.greeting).toBe('v1');
     expect(ctx.snapshot.persona.instructions).toBe('Say v1');
-    expect(ctx.apiKey).toBe('sk-ant-live-key');
-    expect(ctx.credential).toMatchObject({ provider: 'anthropic', model: 'claude-x' });
+    expect(ctx.model.apiKey).toBe('sk-ant-live-key');
+    expect(ctx.model).toMatchObject({ provider: 'anthropic', model: 'claude-x' });
     // Production has its own pointer and nothing on it yet.
     await expectChatError(loadChatContext(db, keys, `Bearer ${prodKey}`, null), 409, /Production/);
   });
@@ -87,7 +94,7 @@ describe.skipIf(!TEST_DATABASE_URL)('chat context', () => {
 
   it('skips decryption for the config route', async () => {
     const ctx = await loadChatContext(db, keys, `Bearer ${prodKey}`, null, { decrypt: false });
-    expect(ctx.apiKey).toBe('');
+    expect(ctx.model.apiKey).toBe('');
     expect(ctx.snapshot.persona.name).toBe('Bot');
   });
 
@@ -101,12 +108,12 @@ describe.skipIf(!TEST_DATABASE_URL)('chat context', () => {
       .update(schema.providerCredentials)
       .set({ encryptedKey: legacy, wrappedKey: null, keyProvider: null, keyId: null })
       .where(eq(schema.providerCredentials.id, cred!.id));
-    expect((await loadChatContext(db, keys, `Bearer ${prodKey}`, null)).apiKey).toBe('sk-legacy-v1');
+    expect((await loadChatContext(db, keys, `Bearer ${prodKey}`, null)).model.apiKey).toBe('sk-legacy-v1');
 
     const report = await svc.rewrapAllCredentials(db, keys);
     expect(report).toMatchObject({ scanned: 1, legacyConverted: 1, rewrapped: 0, skipped: 0, failed: [] });
     expect(await svc.rewrapAllCredentials(db, keys)).toMatchObject({ scanned: 1, legacyConverted: 0, rewrapped: 0 });
-    expect((await loadChatContext(db, keys, `Bearer ${prodKey}`, null)).apiKey).toBe('sk-legacy-v1');
+    expect((await loadChatContext(db, keys, `Bearer ${prodKey}`, null)).model.apiKey).toBe('sk-legacy-v1');
     expect(await svc.countCredentialsNeedingRewrap(db, keys)).toEqual({ legacy: 0, oldKey: 0 });
   });
 

@@ -5,6 +5,7 @@ export {
   type Config,
   type ConfigFor,
   type DatabaseConfig,
+  type RuntimeConfig,
   type Scope,
   type TelemetryConfig,
 } from './schema';

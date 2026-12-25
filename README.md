@@ -37,45 +37,45 @@ The whole stack is open and self-hostable: a multi-tenant Next.js cloud, a publi
 ```bash
 pnpm install
 pnpm aivoy init    # writes .env with a new master key; add your Clerk keys to it
-pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030
+pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030 and the chat runtime on :3040
 ```
 
 No Clerk account yet? Set `AIVOY_AUTH_PROVIDER=dev` in `.env` and the console signs you in as a local user. Configuration refuses it in production.
 
-`pnpm aivoy doctor` checks Node, configuration, the database, pgvector and migrations, and tells you what to fix.
+`pnpm aivoy doctor` checks Node, configuration, the database, pgvector, migrations, the event bus and the chat runtime, and tells you what to fix.
 
 Sign in → paste an LLM key → register a tool (start from a template) → publish to Development → generate a key → drop the snippet into any HTML file. End-to-end in five minutes.
 
 ## Architecture
 
 ```
-                                   ┌─────────────────────────┐
-                                   │  Customer's web app     │
-                                   │  <script data-token=…>  │
-                                   └──────────┬──────────────┘
-                                              │  loader.js
-                                              ▼
-                          ┌─────────────────────────────────┐
-                          │   aivoy.cloud (Next.js 15)      │
-                          │   /embed/standalone.js          │  ← React+ReactDOM bundled
-                          │   /embed/v1/config              │  ← per-tenant assistant config
-                          │   /embed/v1/chat                │  ← NDJSON streaming
-                          │   /dashboard                    │  ← Clerk-gated SaaS UI
-                          └──────┬─────────────┬────────────┘
-                                 │             │
-                ┌────────────────┘             └────────────┐
-                ▼                                           ▼
-       ┌────────────────┐                       ┌──────────────────────┐
-       │   LLM provider │                       │   Customer's API     │
-       │  OpenAI / etc. │  ← BYO key            │  /aivoy/tools/:name  │  ← signed webhook
-       └────────────────┘                       └──────────────────────┘
+                         ┌─────────────────────────┐
+                         │  Customer's web app     │
+                         │  <script data-token=…>  │
+                         └──────────┬──────────────┘
+                                    │  loader.js, then chat
+                                    ▼
+        ┌───────────────────────────────────┐        ┌──────────────────────────────────┐
+        │  console (Next.js 15)       :3030 │        │  runtime (Hono on Node)    :3040 │
+        │  /dashboard   Clerk-gated UI      │  ───▶  │  /embed/v1/chat, /embed/v1/config│
+        │  /embed/*.js  widget bundles      │ proxy  │  /v2/*  sessions, conversations, │
+        │  /embed/v1/*  forwards to runtime │        │         runs over SSE            │
+        └──────────────┬────────────────────┘        └──────┬──────────────┬────────────┘
+                       │                                     │              │
+                       ▼                                     ▼              ▼
+               ┌──────────────────┐               ┌────────────────┐  ┌──────────────────────┐
+               │ Postgres         │ ◀──────────── │  LLM provider  │  │   Customer's API     │
+               │ (+ Redis, opt.)  │  runs, steps, │  BYO key       │  │  /aivoy/tools/:name  │
+               └──────────────────┘  event bus    └────────────────┘  └──────────────────────┘
 ```
 
-Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy decrypts the tenant's LLM credential, fetches tool definitions, opens an LLM stream → on tool calls aivoy POSTs an HMAC-signed payload to the customer's webhook → result is fed back to the LLM as a `tool` message → final text streams to the widget chunk-by-chunk.
+Per-message flow: the widget streams from the runtime (directly for v2, through the console's `/embed/v1/*` proxy for v1 embeds). The runtime loads the published version for the key's environment, decrypts the LLM credential, and starts a **run** that executes detached from the request. Every event of the run is written to Postgres (`run_steps`) and announced on the event bus, so a client that drops its connection reconnects with `Last-Event-ID` on any runtime instance and misses nothing. Tool calls POST an HMAC-signed payload to the customer's webhook; browser tools pause the run until the widget sends their results. See [docs/architecture/v2.md](./docs/architecture/v2.md).
 
 ## Highlights worth poking at
 
-**Multi-LLM gateway behind one streaming interface.** Five providers (OpenAI, Anthropic, Gemini, Grok, Groq) implement a single `streamProvider()` contract returning `AsyncIterable<ProviderChunk>`. Tenants swap models without touching customer code; adding a sixth provider is ~80 lines.
+**One LLM gateway for every provider.** OpenAI, Anthropic, Gemini, Grok and any OpenAI-compatible endpoint (Groq, vLLM, Ollama) sit behind one `ModelPort` built on the Vercel AI SDK ([ADR 0003](./docs/architecture/adr/0003-ai-sdk-provider-layer.md)). The gateway retries rate limits and outages with jitter only before any output reaches the user, honours `Retry-After`, falls back to another model, opens a circuit breaker per credential, times out stalled streams, and classifies every failure into a stable error code. Provider error text never reaches the widget.
+
+**Runs that survive a dropped connection.** A run is a row with an append-only event log. Text is coalesced before it is written, so a long answer is tens of rows. Cancel, drain on deploy, wall-time limits and a sweeper for runs whose instance died are all covered by tests on Postgres and Redis.
 
 **End-to-end credential isolation.** Each provider key is sealed with AES-256-GCM under its own data key, bound to its organization, and the data key is wrapped by the master key behind a `KeyProvider` interface. Keys are decrypted only on the chat hot path, in memory, for one request. Rotating the master key rewraps data keys online with `aivoy secrets rewrap`.
 
@@ -87,7 +87,7 @@ Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy
 - React consumers: `<Concierge cards={{ flightCard: ({ data }) => <FlightCard {...data} /> }} />`
 - Vanilla sites: `window.aivoyCards = { flightCard: (data) => '<div>…</div>' }` set before the loader runs. The standalone bundle wraps each function as a React component via `useEffect` + ref, so non-React sites get full custom UI without adopting React.
 
-**Tool-call de-duplication within a turn.** Some models re-emit the same `(name, args)` tool call across multiple LLM iterations even when the result is already in their context. The engine canonicalizes args via stable-stringify, caches the result for the turn, and short-circuits repeats — so the customer's webhook is never invoked twice for the same call.
+**Tool-call de-duplication within a turn.** Some models re-emit the same `(name, args)` tool call across iterations even when the result is already in their context. The agent canonicalizes args, caches the result for the turn, and answers repeats from the cache, so the customer's webhook runs once per call.
 
 **Organizations, roles and an audit log.** aivoy owns membership: owner, admin, editor, analyst and viewer, checked by one permission matrix in `@aivoy/core`. Invite links work once and expire after 7 days. Every change writes an append-only audit row in the same transaction. Clerk (or the local dev provider) only proves who you are.
 
@@ -105,41 +105,45 @@ Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy
 | Sign-in | Clerk, behind an `AuthProvider` port | Clerk proves identity; organizations, roles and invites live in aivoy's own tables |
 | Database | Postgres on Neon | Branchable for preview deploys, cheap idle |
 | ORM | Drizzle | Fast, typed, migration history that's actually readable |
-| API | Next.js route handlers (Node runtime) | Same deploy as the dashboard; NDJSON streaming via Web `ReadableStream` |
-| LLM providers | Hand-written streaming adapters over raw `fetch` (OpenAI-compatible, Anthropic, Gemini); Grok via the OpenAI-compatible adapter | No vendor SDKs; one provider-agnostic streaming contract |
+| Chat runtime | Hono on Node 22 (`apps/runtime`) | Long-lived streams and detached runs, scaled apart from the console ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)) |
+| LLM providers | Vercel AI SDK 7 behind aivoy's `ModelPort` | Provider coverage without owning stream parsers; nothing outside `packages/llm` imports the SDK |
+| Event bus | Postgres `LISTEN/NOTIFY`, or Redis pub/sub when `REDIS_URL` is set | Postgres is the only required dependency ([ADR 0002](./docs/architecture/adr/0002-redis-optional.md)) |
 | Crypto | Node `webcrypto` AES-256-GCM | No deps, compliant primitive |
 | Widget | React 18 + tsup IIFE bundle | One file, ~230 KB pre-gzip, ships React+ReactDOM with the widget so the host site doesn't need React |
 | Embed delivery | Cloudflare Worker proxy → Vercel | Worker dodges `*.vercel.app` WAF; Vercel hosts the cloud |
 | Forms | Server actions + zod | No client-state library; HTML semantics + progressive enhancement |
-| Streaming | NDJSON over fetch | Plays well with Vercel functions, no SSE quirks, debuggable in DevTools |
+| Streaming | SSE with `Last-Event-ID` resume (v2); NDJSON over fetch (v1, unchanged) | v2 clients reconnect without losing events; v1 embeds keep working |
 
 ## Repository
 
 ```
 aivoy/
 ├─ apps/
-│  ├─ cloud/                Next.js console + public embed API (/embed/*)
-│  │  ├─ app/embed/         widget endpoints: loader.js, standalone.js, v1/config, v1/chat
+│  ├─ cloud/                Next.js console; serves the widget bundles
+│  │  ├─ app/embed/         loader.js, standalone.js; v1/config and v1/chat forward to the runtime
 │  │  ├─ app/(app)/dashboard/  Clerk-gated workspace
-│  │  ├─ lib/chat/          provider streams, webhook signing, engine
 │  │  └─ instrumentation*.ts   boots the container at server start
+│  ├─ runtime/              chat runtime: v2 API, v1 compatibility routes, SSE, session tokens
 │  └─ cli/                  `aivoy` CLI: init, dev, migrate, doctor
 ├─ packages/
 │  ├─ aivoy/                embeddable widget (npm), standalone IIFE bundle
 │  ├─ config/               typed config schema, .env loading, startup report
 │  ├─ container/            composition root and service lifecycle
 │  ├─ db/                   Drizzle schema, migrations (meta committed), database factory
-│  └─ observability/        structured logger, OpenTelemetry setup
-├─ deploy/docker/           image entrypoint (roles: console, migrate, doctor, cli)
+│  ├─ llm/                  LLM gateway: providers, retries, fallbacks, breaker, model registry
+│  ├─ observability/        structured logger, OpenTelemetry setup
+│  ├─ protocol/             wire protocol v2: request, response and run event schemas
+│  └─ runtime-core/         agent loop, runs and their event log, event bus, webhook tools
+├─ deploy/docker/           image entrypoint (roles: console, runtime, migrate, doctor, cli)
 ├─ docs/architecture/       v2 design and ADRs
 ├─ Dockerfile               one image for every role
-└─ docker-compose.yml       local Postgres (pgvector); `--profile app` runs the image
+└─ docker-compose.yml       local Postgres (pgvector); `--profile app` runs the image, `--profile redis` adds Redis
 ```
 
 ## Local development
 
 ### Prereqs
-- Node 20+, pnpm 9+
+- Node 22.12+, pnpm 9+
 - Docker (or your own Postgres 16 with pgvector)
 
 ### Setup
@@ -155,7 +159,7 @@ All configuration lives in the repo-root `.env` and is validated once at startup
 
 ### Commands
 ```bash
-pnpm aivoy dev             # Postgres + migrations + console + widget watch
+pnpm aivoy dev             # Postgres + migrations + console + chat runtime + widget watch
 pnpm aivoy migrate         # apply migrations (--status to list pending)
 pnpm aivoy doctor          # diagnose configuration and dependencies
 pnpm aivoy secrets rewrap  # rewrap credentials after a master-key rotation (--dry-run)
@@ -163,29 +167,26 @@ pnpm db:generate           # write a migration after editing packages/db/src/sch
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-Set `TEST_DATABASE_URL` to also run the database tests. Each run creates its own `aivoy_test_*` database.
+Set `TEST_DATABASE_URL` to also run the database tests, and `TEST_REDIS_URL` for the Redis event bus tests. Each run creates its own `aivoy_test_*` database.
 
 ### Working on the widget
 `pnpm aivoy dev` runs `tsup --watch` for the widget. The console serves `packages/aivoy/dist/standalone.global.js` at `/embed/standalone.js` directly, so rebuilds show up on reload. Nothing is copied or committed.
 
 ### Health
+Both the console (:3030) and the runtime (:3040) serve:
 - `GET /api/live`: the process is up.
-- `GET /api/health`: readiness. 503 when a required dependency (the database) fails. Details go to the log, not the response.
+- `GET /api/health`: readiness. 503 when a required dependency (the database, and for the runtime the event bus) fails. Details go to the log, not the response. The runtime also reports its event bus mode and runs in flight.
 
 ## Deployment
 
 Two supported paths, both in [DEPLOY.md](./DEPLOY.md):
 
-- **Docker:** one image with roles (`console`, `migrate`, `doctor`). Runs anywhere containers run.
-- **Vercel + Neon + Clerk:** `vercel.json` builds through Turborepo, so the widget bundle is rebuilt on every deploy.
+- **Docker:** one image with roles (`console`, `runtime`, `migrate`, `doctor`). Runs anywhere containers run.
+- **Vercel + Neon + Clerk:** the console on Vercel, plus the `runtime` container on any host that runs long-lived processes. Chat needs the runtime.
 
 ## Roadmap
 
-- [ ] End-user identity pass-through (signed user JWT to webhooks for tools that mutate user state)
-- [ ] Tool result caching across turns (5-minute TTL keyed on stable args)
-- [ ] Voice input via Whisper for the widget
-- [ ] Anonymized eval harness (replay last 100 turns against a new model / system prompt before deploying)
-- [ ] Chat handoff to human when the LLM signals low confidence
+The v2 milestones, and what each one adds against which kind of assistant, are in [docs/architecture/v2.md §22](./docs/architecture/v2.md#22-milestones): tools v2 and knowledge (RAG) next, then policy rules with human handoff, then conversational flows, more languages and WhatsApp.
 
 ## License
 

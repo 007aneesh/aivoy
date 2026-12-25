@@ -1,0 +1,103 @@
+/**
+ * The console's /embed/v1/* routes forward to the chat runtime. A stand-in
+ * runtime on a local port records what arrives and streams an answer back.
+ */
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+const error = vi.fn();
+let runtimeUrl = 'http://127.0.0.1:1';
+vi.mock('@/lib/container', () => ({ getContainer: () => ({ config: { runtime: { url: runtimeUrl } }, logger: { error } }) }));
+
+const chat = await import('@/app/embed/v1/chat/route');
+const config = await import('@/app/embed/v1/config/route');
+
+describe('embed v1 proxy', () => {
+  let server: Server;
+  const seen: { method?: string; url?: string; headers: IncomingHttpHeaders; body: string }[] = [];
+  let aborted = false;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+        if (req.url?.startsWith('/embed/v1/config')) {
+          res.writeHead(403, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': 'https://shop.example' });
+          res.end(JSON.stringify({ error: 'Origin "https://shop.example" is not allowed for this token' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-RateLimit-Remaining': '9', Connection: 'keep-alive' });
+        res.write(JSON.stringify({ type: 'text', delta: 'Hel' }) + '\n');
+        setTimeout(() => {
+          if (req.url?.includes('slow')) return; // never finishes: the client hangs up
+          res.end(JSON.stringify({ type: 'done' }) + '\n');
+        }, 20);
+        res.on('close', () => {
+          if (!res.writableFinished) aborted = true;
+        });
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    runtimeUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => {
+    server.close();
+  });
+
+  it('forwards the request and streams the NDJSON answer unchanged', async () => {
+    const res = await chat.POST(
+      new Request('http://console.test/embed/v1/chat', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer pk_x', Origin: 'https://shop.example', 'Content-Type': 'application/json', Cookie: '__session=console-secret' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/x-ndjson; charset=utf-8');
+    expect(res.headers.get('x-ratelimit-remaining')).toBe('9');
+    expect(res.headers.get('connection')).toBeNull();
+    expect(await res.text()).toBe('{"type":"text","delta":"Hel"}\n{"type":"done"}\n');
+
+    const req = seen.at(-1)!;
+    expect(req).toMatchObject({ method: 'POST', url: '/embed/v1/chat', body: '{"messages":[{"role":"user","content":"hi"}]}' });
+    expect(req.headers).toMatchObject({ authorization: 'Bearer pk_x', origin: 'https://shop.example' });
+    // Console cookies never reach the runtime.
+    expect(req.headers.cookie).toBeUndefined();
+  });
+
+  it('passes runtime error statuses and bodies through, query string included', async () => {
+    const res = await config.GET(new Request('http://console.test/embed/v1/config?v=2', { headers: { Authorization: 'Bearer pk_x', Origin: 'https://shop.example' } }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: expect.stringContaining('not allowed') });
+    expect(seen.at(-1)!.url).toBe('/embed/v1/config?v=2');
+  });
+
+  it('hangs up on the runtime when the client disconnects', async () => {
+    aborted = false;
+    const ac = new AbortController();
+    const res = await chat.POST(new Request('http://console.test/embed/v1/chat?slow=1', { method: 'POST', body: '{}', signal: ac.signal }));
+    const reader = res.body!.getReader();
+    await reader.read();
+    ac.abort();
+    await reader.cancel().catch(() => {});
+    await vi.waitFor(() => expect(aborted).toBe(true), { timeout: 3_000 });
+  });
+
+  it('answers 502 with a fix when the runtime is down', async () => {
+    const saved = runtimeUrl;
+    runtimeUrl = 'http://127.0.0.1:1';
+    try {
+      const res = await chat.POST(new Request('http://console.test/embed/v1/chat', { method: 'POST', headers: { Origin: 'https://shop.example' }, body: '{}' }));
+      expect(res.status).toBe(502);
+      expect(res.headers.get('access-control-allow-origin')).toBe('https://shop.example');
+      expect(await res.json()).toEqual({ error: expect.stringContaining('AIVOY_RUNTIME_URL') });
+      expect(error).toHaveBeenCalledWith('runtime_proxy.unreachable', expect.objectContaining({ path: '/embed/v1/chat' }));
+    } finally {
+      runtimeUrl = saved;
+    }
+  });
+});

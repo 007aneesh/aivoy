@@ -49,6 +49,12 @@ export function envToRaw(env: Env): Record<string, unknown> {
       publicUrl: v('NEXT_PUBLIC_APP_URL'),
     },
     redis: v('REDIS_URL') ? { url: v('REDIS_URL') } : undefined,
+    runtime: {
+      port: v('AIVOY_RUNTIME_PORT'),
+      url: v('AIVOY_RUNTIME_URL'),
+      drainTimeoutMs: v('AIVOY_RUNTIME_DRAIN_MS'),
+      maxRunMs: v('AIVOY_RUN_MAX_MS'),
+    },
   };
 }
 
