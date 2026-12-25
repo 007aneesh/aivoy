@@ -9,16 +9,19 @@ import { join } from 'node:path';
 import { buildSnapshot, parseSnapshot, snapshotsEqual, type DraftInput } from '@aivoy/core';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { migrationsDir, readJournal, runMigrations } from './index';
+import { migrationsDir, migrationStatus, readJournal, runMigrations } from './index';
 
 const url = process.env.TEST_DATABASE_URL;
 const cfg = { url: '', ssl: 'auto' as const };
 let sql: postgres.Sql;
 
-/** A migrations folder holding only the entries before `tag`. */
+/** The dates the original v1 journal gave 0000 to 0004, as v1 databases have them recorded. */
+const v1Whens = [1778039616752, 1778052803586, 1778324000000, 1778346575927, 1778390892392];
+
+/** A migrations folder holding only the entries before `tag`, dated as v1 released them. */
 function migrationsBefore(tag: string): string {
   const entries = readJournal();
-  const keep = entries.slice(0, entries.findIndex((e) => e.tag === tag));
+  const keep = entries.slice(0, entries.findIndex((e) => e.tag === tag)).map((e, i) => ({ ...e, when: v1Whens[i]! }));
   const dir = mkdtempSync(join(tmpdir(), 'aivoy-v1-migrations-'));
   mkdirSync(join(dir, 'meta'));
   for (const e of keep) copyFileSync(join(migrationsDir(), `${e.tag}.sql`), join(dir, `${e.tag}.sql`));
@@ -78,6 +81,7 @@ describe.skipIf(!url)('migration 0005 on v1 data', () => {
       (${ids.token}, ${ids.teamOrg}, 'pk_team', 'site', ${sql.json(['https://shop.example'])})`;
     await sql`insert into usage_events (tenant_id, token_id, provider, model, input_tokens) values (${ids.teamOrg}, ${ids.token}, 'anthropic', 'claude-x', 42)`;
 
+    expect((await migrationStatus(cfg)).pending).toEqual(readJournal().slice(v1Whens.length).map((e) => e.tag));
     await runMigrations(cfg);
   });
 

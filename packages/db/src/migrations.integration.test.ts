@@ -26,6 +26,12 @@ describe('journal', () => {
     const whens = entries.map((e) => e.when);
     expect([...whens].sort((a, b) => a - b)).toEqual(whens);
   });
+
+  it('dates every v2 migration after the last v1 one, or v1 databases would skip it', () => {
+    // 0004's date in the original journal: what v1 databases have recorded as applied last.
+    const lastV1 = 1778390892392;
+    expect(readJournal().slice(5).filter((e) => e.when <= lastV1).map((e) => e.tag)).toEqual([]);
+  });
 });
 
 describe.skipIf(!url)('migrations against Postgres', () => {
