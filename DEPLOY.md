@@ -150,6 +150,8 @@ The runtime records chat runs, model calls, rate-limit and identity rejections, 
 
 `deploy/prometheus/aivoy-alerts.yml` holds the alert rules, and `deploy/prometheus/prometheus.example.yml` a scrape config: the rules expect jobs called `aivoy-runtime` and `aivoy-worker`. Route the alerts to a person or a channel with Alertmanager. Every rule has a unit test (`promtool test rules deploy/prometheus/aivoy-alerts.test.yml`), and CI fails if a rule uses a metric the code no longer records.
 
+Each process reports the counters behind the most sensitive alerts as 0 when it starts, so the first failure after a restart raises an alert. Prometheus has to scrape (or your collector receive) that 0 first: a single failure within the first 15 seconds or so after a start can still go unnoticed.
+
 | Alert | Severity | What to do |
 |---|---|---|
 | `AivoyRuntimeDown` | critical | The instance does not answer scrapes. Check the process, `/api/health` and its logs. |

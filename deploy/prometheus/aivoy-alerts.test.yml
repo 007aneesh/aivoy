@@ -396,3 +396,109 @@ tests:
     alert_rule_test:
       - { eval_time: 2h, alertname: AivoyKnowledgeUpkeepNotRunning, exp_alerts: [] }
       - { eval_time: 2h, alertname: AivoyWorkerDown, exp_alerts: [] }
+
+  - name: the first failure after a start alerts, because the process reports zero first
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_lost_total{instance="rt-1"}'
+        values: '0 0 0 1 1 1'
+      - series: 'aivoy_llm_calls_total{provider="openai", outcome="auth_failed"}'
+        values: '0 0 0 1 1 1'
+      - series: 'aivoy_llm_breaker_opened_total{provider="gemini"}'
+        values: '0 0 0 1 1 1'
+      - series: 'aivoy_cache_invalidation_failed_total{type="cred", service_name="aivoy-console"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AivoyRunsLost
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: rt-1 }
+            exp_annotations:
+              summary: "1 runs were lost in 15 minutes"
+              description: "A runtime stopped mid-run (crash, OOM kill, deploy without drain) and the sweeper failed the run. Check restarts and the shutdown timeout."
+      - eval_time: 4m
+        alertname: AivoyModelCredentialRejected
+        exp_alerts:
+          - exp_labels: { severity: critical, provider: openai }
+            exp_annotations:
+              summary: "openai refused an aivoy credential"
+              description: "An API key was revoked, expired or ran out of credit. Replace it under Credentials in the console."
+      - eval_time: 4m
+        alertname: AivoyCircuitBreakerOpen
+        exp_alerts:
+          - exp_labels: { severity: warning, provider: gemini }
+            exp_annotations:
+              summary: "The circuit breaker opened for gemini"
+              description: "Repeated transient failures from this provider. Requests fail over to fallback credentials where configured."
+      - eval_time: 4m
+        alertname: AivoyCacheInvalidationFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, type: cred }
+            exp_annotations:
+              summary: "The console could not publish cred cache invalidations"
+              description: "Runtimes serve stale keys or settings for up to their cache TTL (30 s to 5 min). Check the bus: Postgres or Redis reachability from the console."
+
+  - name: without the zeros the same first failures would go unnoticed
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_lost_total{instance="rt-1"}'
+        values: '_ _ _ 1 1 1'
+      - series: 'aivoy_llm_calls_total{provider="openai", outcome="auth_failed"}'
+        values: '_ _ _ 1 1 1'
+      - series: 'aivoy_llm_breaker_opened_total{provider="gemini"}'
+        values: '_ _ _ 1 1 1'
+      - series: 'aivoy_cache_invalidation_failed_total{type="cred", service_name="aivoy-console"}'
+        values: '_ _ _ 1 1 1'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: AivoyRunsLost, exp_alerts: [] }
+      - { eval_time: 5m, alertname: AivoyModelCredentialRejected, exp_alerts: [] }
+      - { eval_time: 5m, alertname: AivoyCircuitBreakerOpen, exp_alerts: [] }
+      - { eval_time: 5m, alertname: AivoyCacheInvalidationFailing, exp_alerts: [] }
+
+  - name: the first two failed maintenance passes alert, because the runtime reports zero first
+    interval: 1m
+    input_series:
+      - series: 'aivoy_maintenance_runs_total{instance="rt-1", outcome="failed"}'
+        values: '0x9 1x9 2x20'
+    alert_rule_test:
+      - { eval_time: 15m, alertname: AivoyMaintenanceFailing, exp_alerts: [] }
+      - eval_time: 25m
+        alertname: AivoyMaintenanceFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: rt-1, outcome: failed }
+            exp_annotations:
+              summary: "Partition maintenance on rt-1 failed repeatedly in 30 minutes"
+              description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created and expired ones are not dropped."
+
+  - name: without the zero two failed maintenance passes would go unnoticed
+    interval: 1m
+    input_series:
+      - series: 'aivoy_maintenance_runs_total{instance="rt-1", outcome="failed"}'
+        values: '_x9 1x9 2x20'
+    alert_rule_test:
+      - { eval_time: 25m, alertname: AivoyMaintenanceFailing, exp_alerts: [] }
+
+  - name: runs that hang on a runtime that never finished one, which reports zero finished runs
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_in_flight{instance="rt-1"}'
+        values: '0x4 3x40'
+      - series: 'aivoy_runs_total{instance="rt-1", status="completed", reason="stop", provider="openai"}'
+        values: '0x45'
+    alert_rule_test:
+      - { eval_time: 15m, alertname: AivoyRunsStuckInFlight, exp_alerts: [] }
+      - eval_time: 25m
+        alertname: AivoyRunsStuckInFlight
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: rt-1 }
+            exp_annotations:
+              summary: "Runs on rt-1 have not finished in 15 minutes"
+              description: "Runs are executing but none finished. The model calls may hang past their timeouts; take a thread dump or restart the instance."
+
+  - name: without the zero the same hang would go unnoticed
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_in_flight{instance="rt-1"}'
+        values: '0x4 3x40'
+    alert_rule_test:
+      - { eval_time: 25m, alertname: AivoyRunsStuckInFlight, exp_alerts: [] }

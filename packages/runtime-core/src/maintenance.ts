@@ -105,6 +105,8 @@ export class Maintenance {
 
   /** One pass now, then every `intervalMs`. Failures are logged and counted, never thrown. */
   start(intervalMs = 10 * 60_000) {
+    // A zero first: an alert on `increase()` misses a count whose first sample is already 1.
+    runs.add(0, { outcome: 'failed' });
     const pass = async () => {
       if (this.running) return;
       const p = this.runOnce().then(
