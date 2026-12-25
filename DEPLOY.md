@@ -110,9 +110,28 @@ Run `pnpm aivoy migrate` against the production database whenever `packages/db/m
 5. Run the [smoke test](#smoke-test-after-deploy).
 
 - **Free services sleep** after 15 minutes without requests and take a minute or more to wake. Opening a page with the widget wakes the runtime service. A message sent before it is up shows "Waking up" and goes out once it is; after three minutes the visitor sees an error. A collection's page in the console wakes it too, and keeps it awake while documents are processing and the page is open. Scheduled crawls wait until something wakes it. Render says not to use free services for production.
-- **Client addresses:** set `AIVOY_TRUST_PROXY` on the runtime before real traffic. With the default 0, everyone behind Render's proxy counts as one address for the rate limits.
+- **Client addresses:** the Blueprint sets `AIVOY_TRUST_PROXY=6`, which is right only for a console on Render too. See [Client addresses](#client-addresses).
 - **Neon compute:** while the worker runs, the database does not suspend. Neon counts compute per project, across branches, so staging uses the same free allowance as production. Do not keep the service awake with an uptime monitor.
 - **For production** on Render, use paid services instead: separate `runtime` and `worker` services, and `migrate` as the runtime's pre-deploy command.
+
+### Client addresses
+
+The per-address rate limit needs the visitor's own address. Too low a number, and all visitors share one limit. Too high, and a visitor can make one up.
+
+Render appended 3 entries to `X-Forwarded-For` per service when we measured it on 25 December 2026 (its docs do not say). The widget calls the console, which forwards to the runtime with its own entries included:
+
+| Console on | `AIVOY_TRUST_PROXY` on a Render runtime | |
+|---|---|---|
+| Render | 6 | Measured |
+| Vercel | 4 | Not measured. Vercel replaces the header with one entry, then Render adds 3 |
+
+To measure another host, set the number to 6 and send `POST /embed/v2/session` through the console with nine made-up addresses in `X-Forwarded-For`. Then read the newest `ip:` key in `rate_limit_buckets`:
+
+- your own address: 6 is right;
+- the made-up address in place `n`: use `n - 4`;
+- an address of the host's own network: something replaced the header, or there are more than 6 entries. Try other numbers until you see your own address.
+
+**Known gap:** requests sent straight to the runtime pass fewer proxies, so with these values their sender can choose the address that is counted. The limits per session, key and organization still hold.
 
 ## Migrations
 
@@ -248,6 +267,22 @@ Migration `0005_v2_organizations` converts v1 data in place when `aivoy migrate`
 - Existing tokens serve Production.
 
 v1 credentials stay readable with the same master key. Run `pnpm aivoy secrets rewrap` afterwards to convert them to envelopes. `aivoy doctor` warns until you do.
+
+### Releasing v2 so that you can go back
+
+Migration 0005 renames v1's tables, so v1 cannot run on an upgraded database: every request fails with `relation "integration_tokens" does not exist`. Upgrade a copy and leave the original alone.
+
+1. In Neon, create a branch from production. This copy becomes the v2 database.
+2. Start the runtime on the copy, with its direct connection string. It applies the migrations.
+3. In Vercel, set the Production values of `DATABASE_URL`, `AIVOY_MASTER_KEY` and `AIVOY_RUNTIME_URL` for v2. The running v1 deployment keeps the values it was built with.
+4. Merge the whole stack into `main` in **one** merge. Change the base of the last PR to `main` and merge only that one. Vercel's Hobby plan can only go back to the deployment before the current one, so a second production deployment removes the way back to v1.
+5. Run the [smoke test](#smoke-test-after-deploy).
+
+**To go back,** use Instant Rollback in Vercel. It restores the v1 deployment with its old settings, which still point to the original database. Anything written after step 1 stays in the copy. Vercel then stops putting new deployments live until you promote one.
+
+Anything v1 writes between steps 1 and 4 is missing from the copy, so keep that time short and change nothing in the console during it.
+
+We rehearsed this on local databases with both versions: v1 worked before, failed on the upgraded copy, the v2 runtime answered v1 widgets on the copy, and v1 worked again on the original. The Neon and Vercel steps themselves have not been rehearsed.
 
 ## Cost notes
 
