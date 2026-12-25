@@ -160,6 +160,10 @@ export class RunManager {
 
   /** Starts the stale-run sweeper. */
   start(intervalMs = 30_000) {
+    // Zeros first: an alert on `increase()` misses a count whose first sample is already 1,
+    // and "no run finished" cannot be told from a count that does not exist.
+    lostCounter.add(0);
+    runCounter.add(0, { status: 'completed' });
     this.sweeper = setInterval(() => {
       void this.sweepStale().catch((error) => this.opts.logger.error('run.sweep_failed', { error }));
     }, intervalMs);

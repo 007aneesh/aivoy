@@ -1,5 +1,6 @@
 import { startTelemetry } from '@aivoy/observability/telemetry';
 import { getContainer } from './lib/container';
+import { announceConsoleMetrics } from './lib/metrics';
 
 // First call creates the container, so tracing is wired before any request.
 // A failed boot (invalid config, a service that cannot start) exits the
@@ -10,6 +11,7 @@ try {
   // runtime's: in the all-in-one image both read the same environment, and
   // two processes cannot serve the same port.
   await getContainer({ startTelemetry: (config, attributes) => startTelemetry({ ...config, metricsPort: undefined }, attributes) }).start();
+  announceConsoleMetrics();
 } catch (error) {
   console.error(`aivoy console failed to start:\n${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);

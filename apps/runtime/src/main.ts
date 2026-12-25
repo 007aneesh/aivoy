@@ -6,7 +6,7 @@
 import { serve } from '@hono/node-server';
 import { loadConfig, loadEnvFiles } from '@aivoy/config';
 import { createContainer } from '@aivoy/container';
-import { createGateway } from '@aivoy/llm';
+import { announceModelMetrics, createGateway } from '@aivoy/llm';
 import { startTelemetry } from '@aivoy/observability/telemetry';
 import {
   ContextLoader,
@@ -63,6 +63,7 @@ async function main() {
   });
 
   await container.start();
+  announceModelMetrics();
   manager.start();
   const server = serve({ fetch: app.fetch, port: config.runtime.port, hostname: '0.0.0.0' }, (info) => {
     logger.info('runtime.listening', { port: info.port, bus: bus.mode, rateLimiter: limiter.mode });

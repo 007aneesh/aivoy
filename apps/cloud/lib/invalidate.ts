@@ -1,9 +1,8 @@
 import 'server-only';
 import { createInvalidationPublisher, type InvalidationTarget } from '@aivoy/bus';
-import { lazyMeter } from '@aivoy/observability/metrics';
 import { getContainer } from '@/lib/container';
+import { invalidationFailed } from '@/lib/metrics';
 
-const failed = lazyMeter('aivoy.console').createCounter('aivoy.cache.invalidation_failed', { description: 'Cache invalidations the console could not publish' });
 const holder = globalThis as unknown as { __aivoyInvalidator?: ReturnType<typeof createInvalidationPublisher> };
 
 /**
@@ -19,7 +18,7 @@ export async function invalidate(...targets: InvalidationTarget[]): Promise<void
     try {
       await holder.__aivoyInvalidator.invalidate(target);
     } catch (error) {
-      failed.add(1, { type: target.type });
+      invalidationFailed.add(1, { type: target.type });
       logger.warn('cache.invalidation_failed', { target: `${target.type}:${target.id}`, error: error instanceof Error ? error.message : String(error) });
     }
   }

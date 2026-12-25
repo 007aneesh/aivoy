@@ -4,7 +4,8 @@
  * adapter later without touching the agent (ADR 0003).
  */
 
-export type ProviderName = 'openai' | 'anthropic' | 'gemini' | 'grok';
+export const PROVIDER_NAMES = ['openai', 'anthropic', 'gemini', 'grok'] as const;
+export type ProviderName = (typeof PROVIDER_NAMES)[number];
 
 /** One model to call, with the decrypted key for this call only. */
 export interface ModelRef {

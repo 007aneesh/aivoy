@@ -5,7 +5,7 @@ import { leakGuard } from './plugins';
 import { createModel, type ModelFactory } from './providers';
 import { modelInfo } from './registry';
 import { streamOnce } from './sdk-stream';
-import type { ModelEvent, ModelPort, ModelRef, ModelRequest } from './types';
+import { PROVIDER_NAMES, type ModelEvent, type ModelPort, type ModelRef, type ModelRequest } from './types';
 
 export interface GatewayOptions {
   factory?: ModelFactory;
@@ -43,6 +43,18 @@ const meter = lazyMeter('aivoy.llm');
 const callCounter = meter.createCounter('aivoy.llm.calls', { description: 'Model calls by outcome' });
 const firstEventHistogram = meter.createHistogram('aivoy.llm.first_event_ms', { description: 'Time to the first model event', unit: 'ms' });
 const breakerCounter = meter.createCounter('aivoy.llm.breaker_opened', { description: 'Circuit breaker openings per credential' });
+
+/**
+ * Reports zeros for the counts whose first increase raises an alert:
+ * Prometheus `increase()` misses a count whose first sample is already 1.
+ * Call it once telemetry runs.
+ */
+export function announceModelMetrics(): void {
+  for (const provider of PROVIDER_NAMES) {
+    callCounter.add(0, { provider, outcome: 'auth_failed' });
+    breakerCounter.add(0, { provider });
+  }
+}
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
