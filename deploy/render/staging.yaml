@@ -1,0 +1,58 @@
+# Render Blueprint for a staging copy of aivoy on Render's free plan: the
+# console, and one service that runs the runtime and the worker together.
+# In Render: New > Blueprint, pick this repository and branch, and set the
+# Blueprint path to deploy/render/staging.yaml. See DEPLOY.md, "Render".
+projects:
+  - name: aivoy
+    environments:
+      - name: staging
+        services:
+          - type: web
+            name: aivoy-staging-runtime
+            runtime: docker
+            region: virginia
+            plan: free
+            # Applies migrations, then starts the runtime and the worker. The free
+            # plan has neither background workers nor a pre-deploy command.
+            dockerCommand: aivoy-entrypoint services
+            healthCheckPath: /api/live
+            autoDeployTrigger: 'off'
+            envVars:
+              # The direct connection string, without "-pooler" in the host: a
+              # transaction pooler drops LISTEN/NOTIFY, which the runtime needs.
+              - key: DATABASE_URL
+                sync: false
+              # The key that sealed the credentials in the copied database.
+              - key: AIVOY_MASTER_KEY
+                sync: false
+              # The image build needs it for the console, whichever role runs.
+              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+                sync: false
+              - key: PORT
+                value: '3040'
+              - key: AIVOY_RUNTIME_PORT
+                value: '3040'
+
+          - type: web
+            name: aivoy-staging-console
+            runtime: docker
+            region: virginia
+            plan: free
+            dockerCommand: aivoy-entrypoint console
+            healthCheckPath: /api/live
+            autoDeployTrigger: 'off'
+            envVars:
+              - key: DATABASE_URL
+                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: DATABASE_URL }
+              - key: AIVOY_MASTER_KEY
+                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: AIVOY_MASTER_KEY }
+              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }
+              - key: CLERK_SECRET_KEY
+                sync: false
+              - key: PORT
+                value: '3030'
+              - key: NEXT_PUBLIC_APP_URL
+                fromService: { type: web, name: aivoy-staging-console, envVarKey: RENDER_EXTERNAL_URL }
+              - key: AIVOY_RUNTIME_URL
+                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: RENDER_EXTERNAL_URL }

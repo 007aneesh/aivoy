@@ -2,6 +2,10 @@
 # Selects the aivoy role. See the Dockerfile header for the list.
 set -eu
 
+# Some platforms (Render) may replace the image's ENTRYPOINT with their command, so
+# that command names this script. Where they append it instead, skip the name.
+[ "${1:-}" = aivoy-entrypoint ] && shift
+
 role="${1:-console}"
 [ "$#" -gt 0 ] && shift
 
@@ -29,8 +33,15 @@ case "$role" in
     echo "${AIVOY_WORKER_PORT:-3050}" > /tmp/aivoy-port
     exec node /app/worker/worker.mjs "$@"
     ;;
+  services)
+    # Runtime and worker in one container, for hosts where a second always-on
+    # service costs money. Applies migrations first, so run one instance only.
+    node /app/cli/aivoy.mjs migrate
+    echo "${AIVOY_RUNTIME_PORT:-3040}" > /tmp/aivoy-port
+    exec node /app/services.mjs
+    ;;
   *)
-    echo "aivoy: unknown role '$role'. Roles: console, runtime, worker, migrate, doctor, cli." >&2
+    echo "aivoy: unknown role '$role'. Roles: console, runtime, worker, services, migrate, doctor, cli." >&2
     exit 64
     ;;
 esac
