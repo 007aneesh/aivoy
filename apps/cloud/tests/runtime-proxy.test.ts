@@ -4,11 +4,15 @@
  */
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ClientAddressSigner } from '@aivoy/net/client-address';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const error = vi.fn();
+const warn = vi.fn();
+const masterKey = Buffer.alloc(32, 7).toString('base64');
+let trustProxy = 0;
 let runtimeUrl = 'http://127.0.0.1:1';
-vi.mock('@/lib/container', () => ({ getContainer: () => ({ config: { runtime: { url: runtimeUrl } }, logger: { error } }) }));
+vi.mock('@/lib/container', () => ({ getContainer: () => ({ config: { runtime: { url: runtimeUrl, trustProxy }, secrets: { masterKey, previousMasterKeys: [] } }, logger: { error, warn } }) }));
 
 const chat = await import('@/app/embed/v1/chat/route');
 const v2 = await import('@/app/embed/v2/[...path]/route');
@@ -119,6 +123,27 @@ describe('embed v1 proxy', () => {
     expect(req.url).toBe('/v2/runs/run_1/events?after=2');
     expect(req.headers['last-event-id']).toBe('2');
     expect(req.headers.authorization).toBe('Bearer tok');
+  });
+
+  it('signs the visitor address its own proxies report, never one the visitor sends', async () => {
+    const addresses = new ClientAddressSigner(masterKey);
+    const send = async (hops: number, headers: Record<string, string>) => {
+      trustProxy = hops;
+      await chat.POST(new Request('http://console.test/embed/v1/chat', { method: 'POST', body: '{}', headers }));
+      const value = seen.at(-1)!.headers['x-aivoy-client-address'] as string | undefined;
+      return value === undefined ? undefined : addresses.verify(value);
+    };
+    const forged = { 'X-Aivoy-Client-Address': addresses.sign('6.6.6.6')! };
+    expect(await send(1, { ...forged, 'X-Forwarded-For': '6.6.6.6, 203.0.113.7' })).toBe('203.0.113.7');
+    expect(await send(3, { 'X-Forwarded-For': '6.6.6.6, 203.0.113.7, 10.0.0.2, 10.0.0.3' })).toBe('203.0.113.7');
+    // No trusted proxy: the console cannot know the address, so it says nothing.
+    expect(await send(0, { ...forged, 'X-Forwarded-For': '6.6.6.6' })).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    // Told to expect more proxies than there are: also nothing, and one warning.
+    expect(await send(3, { 'X-Forwarded-For': '203.0.113.7' })).toBeUndefined();
+    expect(await send(3, { 'X-Forwarded-For': '203.0.113.7' })).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('client_address.unknown', expect.objectContaining({ hint: expect.stringContaining('AIVOY_TRUST_PROXY') }));
   });
 
   it('encodes each path segment, so a crafted id cannot reach another runtime route', async () => {

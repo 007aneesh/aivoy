@@ -185,6 +185,13 @@ describe('runtime scope', () => {
     expect(() => loadConfig({ scope: 'runtime', env: { DATABASE_URL: fullEnv.DATABASE_URL } })).toThrow(/AIVOY_MASTER_KEY is required/);
   });
 
+  it('counts one proxy on Vercel, which replaces X-Forwarded-For, unless told otherwise', () => {
+    const hops = (env: Record<string, string>) => loadConfig({ env: { ...fullEnv, ...env } }).runtime.trustProxy;
+    expect(hops({})).toBe(0);
+    expect(hops({ VERCEL: '1' })).toBe(1);
+    expect(hops({ VERCEL: '1', AIVOY_TRUST_PROXY: '2' })).toBe(2);
+  });
+
   it('keeps tool webhooks off private addresses unless told otherwise, and says so at startup', () => {
     expect(loadConfig({ scope: 'runtime', env: runtimeEnv }).runtime.webhookAllowPrivate).toBe(false);
     expect(describeConfig(loadConfig({ scope: 'runtime', env: runtimeEnv })).join('\n')).not.toContain('PRIVATE ADDRESSES');

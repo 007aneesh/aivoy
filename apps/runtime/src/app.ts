@@ -1,9 +1,11 @@
+import { CLIENT_ADDRESS_HEADER, clientIp, type ClientAddressSigner } from '@aivoy/net/client-address';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import type { HealthReport } from '@aivoy/container';
 import type { Logger } from '@aivoy/observability';
 import type { ContextLoader, EventBus, IdentityVerifier, LimitDefaults, LimitPolicy, RunManager, SessionStore } from '@aivoy/runtime-core';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
-import { clientIp, errorBody } from './http';
+import { errorBody } from './http';
 import { v1Routes } from './routes/v1';
 import { v2Routes } from './routes/v2';
 import type { SessionSigner } from './session';
@@ -20,10 +22,19 @@ export interface RuntimeDeps {
   sessionMaxHours: number;
   /** Proxies in front of the runtime that append to `X-Forwarded-For` (`AIVOY_TRUST_PROXY`). */
   trustProxy: number;
+  /** Checks the visitor address the console sends along. */
+  clientAddress: ClientAddressSigner;
   logger: Logger;
   health(): Promise<HealthReport>;
   /** SSE comment interval that keeps proxies from closing idle streams. */
   keepAliveMs?: number;
+}
+
+const unverified = lazyMeter('aivoy.runtime').createCounter('aivoy.client_address.unverified', { description: 'Requests whose visitor address was not signed by our console' });
+
+/** Reports a zero, so an alert on the increase sees the first one. Call it once telemetry runs. */
+export function announceClientAddressMetrics(): void {
+  unverified.add(0);
 }
 
 /** The runtime's HTTP surface. Built from injected services, so tests drive it with `app.request()`. */
@@ -37,7 +48,19 @@ export function createApp(deps: RuntimeDeps) {
     if (target.type === 'ikey') deps.identity.invalidate(target.id);
   });
 
+  let warnedAt = -Infinity;
   const ip = (c: Context) => {
+    const signed = c.req.header(CLIENT_ADDRESS_HEADER);
+    if (signed !== undefined) {
+      const address = deps.clientAddress.verify(signed);
+      if (address) return address;
+      unverified.add(1);
+      // Anyone can send the header, so it must not fill the log.
+      if (Date.now() - warnedAt > 60_000) {
+        warnedAt = Date.now();
+        deps.logger.warn('client_address.unverified', { hint: 'If your console sent it: both services need the same AIVOY_MASTER_KEY and correct clocks' });
+      }
+    }
     let socket: string | null = null;
     try {
       socket = getConnInfo(c).remote.address ?? null;

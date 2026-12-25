@@ -3,6 +3,7 @@
  * `pnpm --filter @aivoy/runtime dev`. Serves the v2 API and the v1
  * compatibility routes the console proxies to.
  */
+import { ClientAddressSigner } from '@aivoy/net/client-address';
 import { serve } from '@hono/node-server';
 import { loadConfig, loadEnvFiles } from '@aivoy/config';
 import { createContainer } from '@aivoy/container';
@@ -19,7 +20,7 @@ import {
   RunManager,
   SessionStore,
 } from '@aivoy/runtime-core';
-import { createApp } from './app';
+import { announceClientAddressMetrics, createApp } from './app';
 import { SessionSigner } from './session';
 
 async function main() {
@@ -66,12 +67,14 @@ async function main() {
     sessions: new SessionSigner(config.secrets.masterKey),
     sessionMaxHours: config.runtime.sessionMaxHours,
     trustProxy: config.runtime.trustProxy,
+    clientAddress: new ClientAddressSigner(config.secrets.masterKey, config.secrets.previousMasterKeys),
     logger,
     health: () => container.health(),
   });
 
   await container.start();
   announceSearchMetrics();
+  announceClientAddressMetrics();
   announceEmbeddingMetrics();
   manager.start();
   const server = serve({ fetch: app.fetch, port: config.runtime.port, hostname: '0.0.0.0' }, (info) => {

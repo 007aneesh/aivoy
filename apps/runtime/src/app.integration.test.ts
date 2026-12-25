@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createDatabase, runMigrations, schema, type Database } from '@aivoy/db';
 import { ModelError, type ModelEvent, type ModelPort } from '@aivoy/llm';
+import { ClientAddressSigner } from '@aivoy/net/client-address';
 import { createLogger } from '@aivoy/observability';
 import { parseSse, type RunEvent } from '@aivoy/protocol';
 import { ContextLoader, IdentityVerifier, LimitPolicy, MemoryBus, MemoryRateLimiter, RunManager, SessionStore, type LimitDefaults } from '@aivoy/runtime-core';
@@ -25,7 +26,9 @@ const url = process.env.TEST_DATABASE_URL;
 const ORIGIN = 'https://shop.example';
 const masterKey = Buffer.alloc(32, 9).toString('base64');
 const keys = new LocalKeyProvider({ masterKey });
-const logger = createLogger({ level: 'error', write: () => {} });
+const warnings: string[] = [];
+const logger = createLogger({ level: 'warn', write: (line) => void warnings.push(line) });
+const clientAddress = new ClientAddressSigner(masterKey);
 
 type Step = ModelEvent[] | Error | 'block';
 const script: Step[] = [];
@@ -141,6 +144,7 @@ describe.skipIf(!url)('runtime HTTP', () => {
       sessions,
       sessionMaxHours: 24,
       trustProxy: 0,
+      clientAddress,
       logger,
       health: async () => ({ status: 'ok', checks: { database: { status: 'ok', latencyMs: 1, required: true } } }),
     });
@@ -522,6 +526,7 @@ describe.skipIf(!url)('runtime HTTP', () => {
         sessions,
         sessionMaxHours: 24,
         trustProxy: 1,
+        clientAddress,
         logger,
         health: async () => ({ status: 'ok', checks: {} }),
       });
@@ -534,6 +539,17 @@ describe.skipIf(!url)('runtime HTTP', () => {
       expect(await limited.json()).toMatchObject({ error: { code: 'rate_limited', retryable: true } });
       // Another address has its own bucket; the forged first hop is ignored.
       expect((await from('203.0.113.2')).status).toBe(201);
+
+      // Through the console every visitor arrives from its address, so the one it signed counts.
+      const viaConsole = (signed: string) => strict.request('/v2/session', { method: 'POST', headers: { Authorization: `Bearer ${pk}`, Origin: ORIGIN, 'X-Forwarded-For': '203.0.113.1', 'X-Aivoy-Client-Address': signed } });
+      expect((await viaConsole(clientAddress.sign('198.51.100.1')!)).status).toBe(201);
+      expect((await viaConsole(clientAddress.sign('198.51.100.2')!)).status).toBe(201);
+      // An address signed by someone else is ignored, so its sender counts as themselves.
+      warnings.length = 0;
+      const forged = new ClientAddressSigner(randomBytes(32).toString('base64')).sign('198.51.100.3')!;
+      expect((await viaConsole(forged)).status).toBe(429);
+      expect((await viaConsole(forged)).status).toBe(429);
+      expect(warnings.filter((w) => w.includes('client_address.unverified'))).toHaveLength(1);
     });
   });
 });

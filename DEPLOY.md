@@ -28,7 +28,7 @@ Every process reads the same variables. `.env.example` documents each one.
 | `AIVOY_RUN_MAX_MS` | no | Longest a single run may take. Default 120000. |
 | `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`, and rate-limit buckets live in Redis instead of an unlogged Postgres table. The console must use the same value: it publishes cache invalidations on the same channel. |
 | `AIVOY_SESSION_MAX_HOURS` | no | How long a chat session can be refreshed after it starts. Default 24. |
-| `AIVOY_TRUST_PROXY` | no | Number of proxies in front of the runtime that append to `X-Forwarded-For`. Default 0: rate limits use the socket address and ignore the header. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. |
+| `AIVOY_TRUST_PROXY` | no | Number of proxies in front of this service that append to `X-Forwarded-For`. The console and the runtime each count their own. Default 0 (1 for a console on Vercel): the header is ignored. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. See [Client addresses](#client-addresses). |
 | `AIVOY_WEBHOOK_ALLOW_PRIVATE` | no | `true` lets tool webhooks reach private and loopback addresses. Default off. Anyone who can edit tools could then read what the runtime can reach. Set it on the console and the runtime. |
 | `AIVOY_LIMIT_*` | no | Instance rate-limit defaults: `IP_PER_MIN` (60), `SESSION_PER_MIN` (20), `MESSAGES_PER_SESSION` (200), `KEY_SESSIONS_PER_MIN` (120), `KEY_PER_MIN` (600), `ORG_PER_MIN` (1200), `ORG_CONCURRENT_RUNS` (100). Keys and organizations override them in the console. |
 | `AIVOY_CONVERSATION_RETENTION_DAYS` | no | Conversations, their messages and v1 runs older than this are deleted. Default 90. |
@@ -110,28 +110,25 @@ Run `pnpm aivoy migrate` against the production database whenever `packages/db/m
 5. Run the [smoke test](#smoke-test-after-deploy).
 
 - **Free services sleep** after 15 minutes without requests and take a minute or more to wake. Opening a page with the widget wakes the runtime service. A message sent before it is up shows "Waking up" and goes out once it is; after three minutes the visitor sees an error. A collection's page in the console wakes it too, and keeps it awake while documents are processing and the page is open. Scheduled crawls wait until something wakes it. Render says not to use free services for production.
-- **Client addresses:** the Blueprint sets `AIVOY_TRUST_PROXY=6`, which is right only for a console on Render too. See [Client addresses](#client-addresses).
+- **Client addresses:** the Blueprint sets `AIVOY_TRUST_PROXY=3` on both services. See [Client addresses](#client-addresses).
 - **Neon compute:** while the worker runs, the database does not suspend. Neon counts compute per project, across branches, so staging uses the same free allowance as production. Do not keep the service awake with an uptime monitor.
 - **For production** on Render, use paid services instead: separate `runtime` and `worker` services, and `migrate` as the runtime's pre-deploy command.
 
 ### Client addresses
 
-The per-address rate limit needs the visitor's own address. Too low a number, and all visitors share one limit. Too high, and a visitor can make one up.
+The per-address rate limit needs the visitor's own address. The widget calls the console, which forwards to the runtime. The console reads the address from `X-Forwarded-For` and sends it along in `X-Aivoy-Client-Address`, signed with a key derived from `AIVOY_MASTER_KEY`. The runtime believes that header only when the signature is right and less than five minutes old. For requests that do not come through the console, it reads `X-Forwarded-For` itself.
 
-Render appended 3 entries to `X-Forwarded-For` per service when we measured it on 25 December 2026 (its docs do not say). The widget calls the console, which forwards to the runtime with its own entries included:
+So each service needs `AIVOY_TRUST_PROXY` set to the number of proxies in front of **it**:
 
-| Console on | `AIVOY_TRUST_PROXY` on a Render runtime | |
+| Service on | `AIVOY_TRUST_PROXY` | |
 |---|---|---|
-| Render | 6 | Measured |
-| Vercel | 4 | Not measured. Vercel replaces the header with one entry, then Render adds 3 |
+| Vercel (console) | 1, the default there | Vercel [replaces the header](https://vercel.com/docs/headers/request-headers) with one entry |
+| Render | 3 | Measured on 25 December 2026. Render does not document it |
+| One load balancer of your own | 1 | |
 
-To measure another host, set the number to 6 and send `POST /embed/v2/session` through the console with nine made-up addresses in `X-Forwarded-For`. Then read the newest `ip:` key in `rate_limit_buckets`:
+With too low a number, visitors share one limit. With too high a number, a visitor can make an address up.
 
-- your own address: 6 is right;
-- the made-up address in place `n`: use `n - 4`;
-- an address of the host's own network: something replaced the header, or there are more than 6 entries. Try other numbers until you see your own address.
-
-**Known gap:** requests sent straight to the runtime pass fewer proxies, so with these values their sender can choose the address that is counted. The limits per session, key and organization still hold.
+To measure another host, set the runtime's number to 6 and send `POST /v2/session` straight to it with nine made-up addresses in `X-Forwarded-For`. Then read the newest `ip:` key in `rate_limit_buckets`. If it is the made-up address in place `n`, the host appends `n - 4`. If it is your own address, it appends 6.
 
 ## Migrations
 
@@ -214,6 +211,8 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 | `AivoyRateLimitRejectionsHigh` | warning | Over 1 refusal per second for one limit scope. Abuse from one IP or key, or limits too low for real traffic. |
 | `AivoyIdentityRejectionsHigh` | warning | Identity tokens are refused. Usually a revoked or rotated identity key still used by your server, or clock skew. |
 | `AivoyWebhookBlocked` | warning | A tool pointed at a private address and was refused. `webhook.blocked` in the runtime logs names the tool. If it is yours, see `AIVOY_WEBHOOK_ALLOW_PRIVATE`; if not, check who edited it under Audit. |
+| `AivoyClientAddressUnverified` | warning | The runtime refused addresses that were not signed with its master key. Check that the console and the runtime have the same `AIVOY_MASTER_KEY` and correct clocks. If they do, someone is sending forged headers, which has no effect. |
+| `AivoyClientAddressUnknown` | warning | `AIVOY_TRUST_PROXY` on the console is higher than the number of proxies in front of it. |
 | `AivoyRuntimeNotWaking` | critical | The console asked for minutes and the runtime never answered; visitors see an error. Check the runtime service and `AIVOY_RUNTIME_URL`. See `runtime.not_ready` in the console's logs. The console pushes this metric over OTLP, so it needs a collector. |
 | `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
 | `AivoyWorkerDown` | critical | Uploads and crawls wait. Check the process, `/api/health` and its logs. |
@@ -229,6 +228,10 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 ## Load testing
 
 `packages/loadtest/run.sh` runs k6 against a runtime with a mock model server, so it measures aivoy and not a provider. See `packages/loadtest/README.md` and the baseline in `docs/architecture/m3c-baseline.md`. CI runs it for one minute on every pull request.
+
+## Upgrading to signed visitor addresses
+
+Set `AIVOY_TRUST_PROXY` on the console too, and on the runtime count only the runtime's own proxies. If you had added the console's proxies to the runtime's number, lower it once both services are upgraded. Until then the old value keeps working. Both services need the same `AIVOY_MASTER_KEY`, as before. No migration.
 
 ## Upgrading to guarded webhooks
 

@@ -115,9 +115,9 @@ export const RuntimeSchema = z
     /** A session can be refreshed until this many hours after it started. */
     sessionMaxHours: z.coerce.number().int().min(1).max(24 * 30).default(24),
     /**
-     * How many proxies in front of the runtime append to `X-Forwarded-For`.
-     * 0 (default) uses the socket address and ignores the header, which a
-     * client could forge.
+     * How many proxies in front of this service append to `X-Forwarded-For`.
+     * The console and the runtime each count their own. 0 (default, 1 on
+     * Vercel) ignores the header, which a client could forge.
      */
     trustProxy: z.coerce.number().int().min(0).max(10).default(0),
     /** Lets tool webhooks reach private and loopback addresses. */

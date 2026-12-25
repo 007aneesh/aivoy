@@ -214,8 +214,23 @@ groups:
           summary: "Tool calls to private addresses were refused"
           description: "A tool points at a private address: someone is probing your network, or a tool inside it needs AIVOY_WEBHOOK_ALLOW_PRIVATE=true. Look for webhook.blocked in the runtime logs."
 
+      - alert: AivoyClientAddressUnverified
+        # More than a stray forged request.
+        expr: sum(increase(aivoy_client_address_unverified_total[15m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "The runtime refuses visitor addresses sent by the console"
+          description: "Visitors are counted under the console's address, so they share one rate limit, or someone is sending forged headers to the runtime. Check that both services have the same AIVOY_MASTER_KEY and correct clocks."
+
   - name: aivoy-console
     rules:
+      - alert: AivoyClientAddressUnknown
+        expr: sum(increase(aivoy_client_address_unknown_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The console cannot tell visitors' addresses apart"
+          description: "AIVOY_TRUST_PROXY on the console is not the number of proxies in front of it. Visitors share one rate limit until it is. See client_address.unknown in the console logs."
+
       # A service that sleeps when idle answers "not yet" for a minute or so. This is one that does not come up.
       - alert: AivoyRuntimeNotWaking
         expr: (sum(increase(aivoy_runtime_probe_total{outcome="waiting"}[10m])) > 12) unless (sum(increase(aivoy_runtime_probe_total{outcome="ready"}[10m])) > 0)
