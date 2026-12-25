@@ -1,13 +1,16 @@
 import type { Database } from '@aivoy/db';
 import { Redis } from 'ioredis';
 
+/** Every {@link InvalidationTarget} type. */
+export const INVALIDATION_TYPES = ['key', 'org', 'env', 'cred', 'ikey'] as const;
+
 /**
  * What a cached value depends on. The console publishes one when it changes
  * the thing; every runtime instance drops what it cached for it.
  * `ikey` names an environment: its identity signing keys changed.
  */
-export type InvalidationTarget = { type: 'key' | 'org' | 'env' | 'cred' | 'ikey'; id: string };
-const TARGET_TYPES = new Set<InvalidationTarget['type']>(['key', 'org', 'env', 'cred', 'ikey']);
+export type InvalidationTarget = { type: (typeof INVALIDATION_TYPES)[number]; id: string };
+const TARGET_TYPES = new Set<InvalidationTarget['type']>(INVALIDATION_TYPES);
 
 /**
  * A wake-up about a run, or an invalidation. `step` says a step up to `seq`

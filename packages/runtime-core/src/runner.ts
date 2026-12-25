@@ -1,5 +1,5 @@
 import type { Db } from '@aivoy/db';
-import { modelInfo, type ModelPort, type ToolSpec } from '@aivoy/llm';
+import { announceModelMetrics, modelInfo, PROVIDERS, type ModelPort, type ToolSpec } from '@aivoy/llm';
 import type { Logger } from '@aivoy/observability';
 import type { ErrorCode, RunEvent, RunStopReason } from '@aivoy/protocol';
 import { lazyMeter } from '@aivoy/observability/metrics';
@@ -158,8 +158,13 @@ export class RunManager {
     return this.local.size;
   }
 
-  /** Starts the stale-run sweeper. */
+  /** Starts the stale-run sweeper. Call it once telemetry runs. */
   start(intervalMs = 30_000) {
+    // Zeros first: an alert on `increase()` misses a count whose first sample is already 1,
+    // and AivoyRunsStuckInFlight needs a finished-runs count even when no run ever finishes.
+    announceModelMetrics();
+    lostCounter.add(0);
+    for (const provider of PROVIDERS) runCounter.add(0, { status: 'completed', reason: 'stop', provider });
     this.sweeper = setInterval(() => {
       void this.sweepStale().catch((error) => this.opts.logger.error('run.sweep_failed', { error }));
     }, intervalMs);

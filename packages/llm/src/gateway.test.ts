@@ -1,8 +1,10 @@
 import { APICallError, type LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { MockLanguageModelV4 } from 'ai/test';
+import { createServer } from 'node:net';
+import { startTelemetry } from '@aivoy/observability/telemetry';
 import { describe, expect, it, vi } from 'vitest';
 import { classifyError, ModelError } from './errors';
-import { createGateway, type CallRecord } from './gateway';
+import { announceModelMetrics, createGateway, type CallRecord } from './gateway';
 import { costMicros, modelInfo } from './registry';
 import type { ModelEvent, ModelRef, ModelRequest } from './types';
 
@@ -225,4 +227,33 @@ describe('registry', () => {
     expect(costMicros(modelInfo('openai', 'my-finetune'), { input: 10, output: 10 })).toBeNull();
     expect(modelInfo('openai', 'llama-3.3-70b-versatile').plugins).toEqual(['tool-call-leak']);
   });
+});
+
+describe('announceModelMetrics', () => {
+  it('starts the series that a refused credential and an open breaker count on at zero', async () => {
+    const port = await new Promise<number>((resolve) => {
+      const s = createServer().listen(0, '127.0.0.1', () => {
+        const { port } = s.address() as { port: number };
+        s.close(() => resolve(port));
+      });
+    });
+    const telemetry = await startTelemetry({ serviceName: 'aivoy-test', logLevel: 'info', sampleRatio: 1, metricsPort: port });
+    const alerting = async () => {
+      const text = await (await fetch(`http://127.0.0.1:${port}/metrics`)).text();
+      const lines = text.split('\n').filter((l) => /^aivoy_llm_breaker_opened_total|^aivoy_llm_calls_total.*auth_failed/.test(l) && l.includes('openai'));
+      return lines.map((l) => l.replace(/ \d{10,}$/, '')).sort();
+    };
+    try {
+      announceModelMetrics();
+      expect(await alerting()).toEqual(['aivoy_llm_breaker_opened_total{provider="openai"} 0', 'aivoy_llm_calls_total{provider="openai",outcome="auth_failed"} 0']);
+
+      const { factory } = scripted([apiError(401), apiError(503)]);
+      const gateway = createGateway({ ...fastOptions, factory, retry: { attempts: 0, baseMs: 0, maxMs: 0 }, breaker: { failureThreshold: 1, openMs: 1_000 } });
+      await expect(collect(gateway.stream(request()))).rejects.toMatchObject({ kind: 'auth_failed' });
+      await expect(collect(gateway.stream(request()))).rejects.toMatchObject({ kind: 'unavailable' });
+      expect(await alerting()).toEqual(['aivoy_llm_breaker_opened_total{provider="openai"} 1', 'aivoy_llm_calls_total{provider="openai",outcome="auth_failed"} 1']);
+    } finally {
+      await telemetry.shutdown();
+    }
+  }, 30_000); // Loading the OpenTelemetry SDK is slow under a parallel `turbo run test`.
 });

@@ -278,6 +278,7 @@ Built as planned, with these differences and additions:
 - **Console proxy for v2.** Script-tag installs point at the console, so `apps/cloud/app/embed/v2/[...path]` forwards to the runtime's `/v2/*` (refusing dot segments), and the embed preflight now allows `GET` and `Last-Event-ID`. The runtime exposes `X-Aivoy-Run-Id` to browsers.
 - **Wire types in the widget.** `@aivoy/protocol` is private, so the widget bundles its code but keeps plain TypeScript copies of its types in `v2/wire.ts`; a compile-time test fails when they drift.
 - **Instruments were never exporting.** The OpenTelemetry metrics API has no proxy provider: every instrument created at import time (all of them) was bound to the no-op provider for good. They now come from `lazyMeter` in `@aivoy/observability`, which follows the global provider.
+- **Zeros at start (added after M5a).** Prometheus `increase()` misses a count whose first sample is already 1, so four alerts missed the first failure after a start, `AivoyMaintenanceFailing` needed one failure more, and `AivoyRunsStuckInFlight` could not fire on a runtime that never finished a run. The runtime and the console now report those counters as 0 once telemetry runs.
 - **Load test runner.** `packages/loadtest/run.sh` replaces the planned compose profile (see Load test above).
 - **Baseline.** [m3c-baseline.md](./m3c-baseline.md): no errors up to 50 sessions/s and 50 concurrent conversations on one runtime process; the Redis bus lowers aivoy's overhead at every load; one process tops out near one core.
 

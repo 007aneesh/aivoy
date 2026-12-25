@@ -7,6 +7,9 @@
 #
 # Every rule has a firing and a quiet case in aivoy-alerts.test.yml:
 #   promtool test rules deploy/prometheus/aivoy-alerts.test.yml
+# `increase()` misses a count whose first sample is already 1. A rule that
+# fires on one or two events needs its counter reported as 0 at process start,
+# with every label value it uses: see announceModelMetrics in packages/llm.
 # The runbook for each alert is in DEPLOY.md, "Alerts".
 groups:
   - name: aivoy-runtime
