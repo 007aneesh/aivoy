@@ -19,7 +19,7 @@ interface ReportInput {
   auth?: { provider: string };
   app?: { publicUrl: string };
   redis?: { url: string };
-  runtime?: { port: number; url: string };
+  runtime?: { port: number; url: string; webhookAllowPrivate: boolean };
   worker?: { port: number; concurrency: number; crawlAllowPrivate: boolean };
   storage?: { s3?: { endpoint: string; bucket: string } };
 }
@@ -41,7 +41,10 @@ export function describeConfig(config: ReportInput): string[] {
   if (config.secrets) lines.push(`secrets: ${config.secrets.provider}`);
   if (config.auth) lines.push(`auth: ${config.auth.provider}`);
   if (config.app) lines.push(`public url: ${config.app.publicUrl}`);
-  if (config.runtime) lines.push(`runtime: ${redactUrl(config.runtime.url)} (listens on ${config.runtime.port})`);
+  if (config.runtime) {
+    lines.push(`runtime: ${redactUrl(config.runtime.url)} (listens on ${config.runtime.port})`);
+    if (config.runtime.webhookAllowPrivate) lines.push('tool webhooks: PRIVATE ADDRESSES ALLOWED (AIVOY_WEBHOOK_ALLOW_PRIVATE)');
+  }
   if (config.worker) {
     lines.push(`worker: ${config.worker.concurrency} documents at once (health on ${config.worker.port})`);
     if (config.worker.crawlAllowPrivate) lines.push('crawler: PRIVATE ADDRESSES ALLOWED (AIVOY_CRAWL_ALLOW_PRIVATE)');

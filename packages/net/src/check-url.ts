@@ -34,8 +34,8 @@ export class BlockedAddressError extends PermanentError {
   }
 }
 
-/** Checks scheme, port and a literal address. Names are checked when they resolve. */
-export function checkUrl(input: string | URL, allowPrivate = false): URL {
+/** Checks scheme, port and a literal address. Names are checked when they resolve. `anyPort` is for addresses that are called, not crawled. */
+export function checkUrl(input: string | URL, allowPrivate = false, anyPort = false): URL {
   let url: URL;
   try {
     url = new URL(input);
@@ -46,7 +46,7 @@ export function checkUrl(input: string | URL, allowPrivate = false): URL {
   if (url.username || url.password) throw new PermanentError('Addresses with a user name or password are not supported.');
   if (allowPrivate) return url;
   // `URL` drops the scheme's default port, so anything left is another port.
-  if (url.port && url.port !== '80' && url.port !== '443') throw new PermanentError('Only ports 80 and 443 can be fetched.');
+  if (!anyPort && url.port && url.port !== '80' && url.port !== '443') throw new PermanentError('Only ports 80 and 443 can be fetched.');
   // `URL` normalises forms like 0x7f.1 and 2130706433 to dotted IPv4 first.
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host) && !isPublicAddress(host)) throw new BlockedAddressError(host);

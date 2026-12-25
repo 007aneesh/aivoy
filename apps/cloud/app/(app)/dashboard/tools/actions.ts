@@ -60,7 +60,8 @@ function parseTool(formData: FormData) {
 export async function createTool(formData: FormData): Promise<ActionResult> {
   return runAction('tool.create', async () => {
     const { actor } = await requireSession();
-    await svc.createTool(getContainer().db, actor, parseTool(formData));
+    const { db, config } = getContainer();
+    await svc.createTool(db, actor, parseTool(formData), { allowPrivate: config.runtime.webhookAllowPrivate });
     revalidatePath('/dashboard', 'layout');
     return undefined;
   });
@@ -70,7 +71,8 @@ export async function updateTool(formData: FormData): Promise<ActionResult> {
   return runAction('tool.update', async () => {
     const { actor } = await requireSession();
     const id = z.string().uuid().parse(formData.get('id'));
-    await svc.updateTool(getContainer().db, actor, id, parseTool(formData));
+    const { db, config } = getContainer();
+    await svc.updateTool(db, actor, id, parseTool(formData), { allowPrivate: config.runtime.webhookAllowPrivate });
     revalidatePath('/dashboard', 'layout');
     return undefined;
   });

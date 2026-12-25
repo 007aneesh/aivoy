@@ -87,8 +87,8 @@ async function main() {
       enabled: true,
     };
     const prior = existingByName.get(t.name);
-    if (prior) await svc.updateTool(db, actor, prior.id, fields);
-    else await svc.createTool(db, actor, fields);
+    if (prior) await svc.updateTool(db, actor, prior.id, fields, { allowPrivate: container.config.runtime.webhookAllowPrivate });
+    else await svc.createTool(db, actor, fields, { allowPrivate: container.config.runtime.webhookAllowPrivate });
     summary.upserted.push(t.name);
     existingByName.delete(t.name);
   }

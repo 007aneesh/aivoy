@@ -2,7 +2,7 @@ import * as cheerio from 'cheerio';
 import mammoth from 'mammoth';
 import TurndownService from 'turndown';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { PermanentError } from './errors';
+import { PermanentError } from '@aivoy/net';
 import { MIME } from './mime';
 
 export interface ParsedDocument {

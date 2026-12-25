@@ -43,7 +43,7 @@ M5 ships as three stacked pull requests:
 | `deleteCredential` | Fix in place: also refuse while a collection uses the credential |
 | `packages/llm` | Extend with an `EmbeddingPort`; the language-model gateway does not change |
 | RBAC | Add `knowledge.edit` (owner, admin, editor). Reading uses `config.read` |
-| `webhook.ts` | Leave. The new fetch guard is written so that M4 can adopt it |
+| `webhook.ts` | Leave. The new fetch guard is written so that M4 can adopt it. Done after M5b, ahead of M4: both use `packages/net` |
 
 ### Schema (migration 0008)
 

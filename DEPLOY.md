@@ -29,6 +29,7 @@ Every process reads the same variables. `.env.example` documents each one.
 | `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`, and rate-limit buckets live in Redis instead of an unlogged Postgres table. The console must use the same value: it publishes cache invalidations on the same channel. |
 | `AIVOY_SESSION_MAX_HOURS` | no | How long a chat session can be refreshed after it starts. Default 24. |
 | `AIVOY_TRUST_PROXY` | no | Number of proxies in front of the runtime that append to `X-Forwarded-For`. Default 0: rate limits use the socket address and ignore the header. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. |
+| `AIVOY_WEBHOOK_ALLOW_PRIVATE` | no | `true` lets tool webhooks reach private and loopback addresses. Default off. Anyone who can edit tools could then read what the runtime can reach. Set it on the console and the runtime. |
 | `AIVOY_LIMIT_*` | no | Instance rate-limit defaults: `IP_PER_MIN` (60), `SESSION_PER_MIN` (20), `MESSAGES_PER_SESSION` (200), `KEY_SESSIONS_PER_MIN` (120), `KEY_PER_MIN` (600), `ORG_PER_MIN` (1200), `ORG_CONCURRENT_RUNS` (100). Keys and organizations override them in the console. |
 | `AIVOY_CONVERSATION_RETENTION_DAYS` | no | Conversations, their messages and v1 runs older than this are deleted. Default 90. |
 | `AIVOY_RUN_STEPS_RETENTION_DAYS` | no | Run event logs (used to resume streams) older than this are dropped by month. Default 30. |
@@ -193,6 +194,7 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 | `AivoyMaintenanceFailing` | warning | Two failed maintenance passes in 30 minutes. See `maintenance.failed`. |
 | `AivoyRateLimitRejectionsHigh` | warning | Over 1 refusal per second for one limit scope. Abuse from one IP or key, or limits too low for real traffic. |
 | `AivoyIdentityRejectionsHigh` | warning | Identity tokens are refused. Usually a revoked or rotated identity key still used by your server, or clock skew. |
+| `AivoyWebhookBlocked` | warning | A tool pointed at a private address and was refused. `webhook.blocked` in the runtime logs names the tool. If it is yours, see `AIVOY_WEBHOOK_ALLOW_PRIVATE`; if not, check who edited it under Audit. |
 | `AivoyRuntimeNotWaking` | critical | The console asked for minutes and the runtime never answered; visitors see an error. Check the runtime service and `AIVOY_RUNTIME_URL`. See `runtime.not_ready` in the console's logs. The console pushes this metric over OTLP, so it needs a collector. |
 | `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
 | `AivoyWorkerDown` | critical | Uploads and crawls wait. Check the process, `/api/health` and its logs. |
@@ -208,6 +210,10 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 ## Load testing
 
 `packages/loadtest/run.sh` runs k6 against a runtime with a mock model server, so it measures aivoy and not a provider. See `packages/loadtest/README.md` and the baseline in `docs/architecture/m3c-baseline.md`. CI runs it for one minute on every pull request.
+
+## Upgrading to guarded webhooks
+
+Tool webhooks no longer reach private or loopback addresses (`localhost`, `10.x`, `192.168.x`, a Docker service name). If your tools run inside your network, set `AIVOY_WEBHOOK_ALLOW_PRIVATE=true` on the console and the runtime before upgrading. Otherwise those calls fail, `webhook.blocked` appears in the runtime logs and `AivoyWebhookBlocked` fires. Replies over 1 MB are now an error. No migration.
 
 ## Upgrading to M5b
 

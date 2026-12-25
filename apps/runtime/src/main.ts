@@ -54,7 +54,7 @@ async function main() {
     apiKey: (organizationId, credentialId) => loader.apiKey(organizationId, credentialId),
     onError: (error, stage) => logger.warn('knowledge.search_degraded', { stage, error }),
   });
-  const manager = new RunManager({ db, bus, model, knowledge, logger, maxWallMs: config.runtime.maxRunMs });
+  const manager = new RunManager({ db, bus, model, knowledge, logger, maxWallMs: config.runtime.maxRunMs, webhookAllowPrivate: config.runtime.webhookAllowPrivate });
   const app = createApp({
     bus,
     loader,

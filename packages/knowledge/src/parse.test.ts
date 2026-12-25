@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PermanentError } from './errors';
+import { PermanentError } from '@aivoy/net';
 import { MIME, mimeForFile } from './mime';
 import { parseCsv, parseDocument } from './parse';
 import { createThreadParser } from './parser';

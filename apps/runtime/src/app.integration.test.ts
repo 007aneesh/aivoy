@@ -129,7 +129,7 @@ describe.skipIf(!url)('runtime HTTP', () => {
     await db.insert(schema.publishableKeys).values({ organizationId: org!.id, environmentId: prod!.id, publicToken: unpublishedPk });
 
     bus = new MemoryBus();
-    manager = new RunManager({ db, bus, model, logger, coalesce: { ms: 5, chars: 256 } });
+    manager = new RunManager({ webhookAllowPrivate: true, db, bus, model, logger, coalesce: { ms: 5, chars: 256 } });
     app = createApp({
       bus,
       loader: new ContextLoader(db, keys),

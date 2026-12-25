@@ -81,6 +81,9 @@ importers:
       '@aivoy/llm':
         specifier: workspace:*
         version: link:../../packages/llm
+      '@aivoy/net':
+        specifier: workspace:*
+        version: link:../../packages/net
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -357,6 +360,9 @@ importers:
       '@aivoy/llm':
         specifier: workspace:*
         version: link:../llm
+      '@aivoy/net':
+        specifier: workspace:*
+        version: link:../net
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../observability
@@ -459,6 +465,12 @@ importers:
         specifier: ^4
         version: 4.21.0
 
+  packages/net:
+    dependencies:
+      undici:
+        specifier: ^7.30.5
+        version: 7.30.5
+
   packages/observability:
     dependencies:
       '@aivoy/config':
@@ -516,6 +528,9 @@ importers:
       '@aivoy/llm':
         specifier: workspace:*
         version: link:../llm
+      '@aivoy/net':
+        specifier: workspace:*
+        version: link:../net
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../observability
@@ -537,6 +552,9 @@ importers:
       jose:
         specifier: ^6.3.1
         version: 6.3.1
+      undici:
+        specifier: ^7.30.5
+        version: 7.30.5
     devDependencies:
       '@aivoy/config':
         specifier: workspace:*

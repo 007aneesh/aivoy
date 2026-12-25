@@ -24,7 +24,7 @@ export { buildSystemPrompt, estimateTokens, historyBudget, summarizeForModel, to
 export { type KnowledgePort, type Passage } from './knowledge';
 export { RunManager, type RunManagerOptions } from './runner';
 export { ACTIVE_STATUSES, ActiveRunConflict, projectMessages, RunStore, type RunPatch, type RunState, type StoredMessage } from './store';
-export { invokeWebhook, type WebhookResult } from './webhook';
+export { createWebhookEgress, invokeWebhook, type WebhookEgress, type WebhookResult } from './webhook';
 export { IDENTITY_MAX_TTL_SECONDS, IdentityVerifier, type IdentityClaims } from './identity';
 export { publicSessionId, sessionRowId, SessionStore, type ConversationAccess, type CountResult } from './sessions';
 export { Maintenance, type MaintenanceReport, type RetentionConfig } from './maintenance';

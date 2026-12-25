@@ -4,7 +4,7 @@ import { ModelError, type EmbeddingPort, type ModelRef } from '@aivoy/llm';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { sha256, type BlobStore } from './blobs';
 import { chunkMarkdown, embeddingText } from './chunk';
-import { PermanentError } from './errors';
+import { PermanentError } from '@aivoy/net';
 import type { Parser } from './parser';
 
 /** About 2.5 million tokens. Above it, one upload would cost more than its owner likely expects. */
