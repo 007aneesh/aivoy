@@ -11,6 +11,7 @@ import {
 import {
   effectiveLimits,
   parseBearer,
+  publicConfig,
   publicSessionId,
   RuntimeError,
   sessionRowId,
@@ -52,21 +53,6 @@ function idParam(c: Context, what: string): string {
   const id = c.req.param('id');
   if (!id || !UUID.test(id)) throw new RuntimeError('not_found', `${what} not found`, 404);
   return id;
-}
-
-export function publicConfig(ctx: Pick<ChatContext, 'snapshot' | 'environment' | 'release'>): PublicConfig {
-  const { persona, ui } = ctx.snapshot;
-  return {
-    assistant: {
-      name: persona.name,
-      avatarUrl: persona.avatarUrl,
-      greeting: persona.greeting,
-      suggestedPrompts: persona.suggestedPrompts,
-      theme: ui.theme,
-      enabledClientTools: ui.enabledClientTools,
-    },
-    release: { environment: ctx.environment.slug, version: ctx.release.version },
-  };
 }
 
 function scope(user: EndUser | null): EndUserScope | null {

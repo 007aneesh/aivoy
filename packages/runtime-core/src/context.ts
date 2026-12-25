@@ -2,7 +2,7 @@ import type { InvalidationTarget } from '@aivoy/bus';
 import { parseSnapshot, type AssistantSnapshot } from '@aivoy/core';
 import { schema, type Db, type Environment, type Organization, type OrganizationLimits, type PublishableKey } from '@aivoy/db';
 import type { ModelRef, ToolSpec } from '@aivoy/llm';
-import type { ErrorCode } from '@aivoy/protocol';
+import type { ErrorCode, PublicConfig } from '@aivoy/protocol';
 import { credentialAad, decryptSecret, type KeyProvider } from '@aivoy/secrets';
 import { and, eq, isNull, type SQL } from 'drizzle-orm';
 import { TtlCache } from './cache';
@@ -58,6 +58,22 @@ export interface ChatContext extends KeyContext {
   /** The model the published version uses. `apiKey` is empty when loaded with `decrypt: false`. */
   model: ModelRef;
   tools: ServerTool[];
+}
+
+/** What the widget may know about a published assistant. Holds no instructions, tools or credentials. */
+export function publicConfig(ctx: Pick<ChatContext, 'snapshot' | 'environment' | 'release'>): PublicConfig {
+  const { persona, ui } = ctx.snapshot;
+  return {
+    assistant: {
+      name: persona.name,
+      avatarUrl: persona.avatarUrl,
+      greeting: persona.greeting,
+      suggestedPrompts: persona.suggestedPrompts,
+      theme: ui.theme,
+      enabledClientTools: ui.enabledClientTools,
+    },
+    release: { environment: ctx.environment.slug, version: ctx.release.version },
+  };
 }
 
 export function parseBearer(header: string | null | undefined): string | null {

@@ -7,6 +7,7 @@ export {
   loadChatContext,
   openCredential,
   parseBearer,
+  publicConfig,
   resolveKey,
   resolveKeyById,
   RuntimeError,

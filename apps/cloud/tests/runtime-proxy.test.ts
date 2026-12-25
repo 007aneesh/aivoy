@@ -11,7 +11,6 @@ let runtimeUrl = 'http://127.0.0.1:1';
 vi.mock('@/lib/container', () => ({ getContainer: () => ({ config: { runtime: { url: runtimeUrl } }, logger: { error } }) }));
 
 const chat = await import('@/app/embed/v1/chat/route');
-const config = await import('@/app/embed/v1/config/route');
 const v2 = await import('@/app/embed/v2/[...path]/route');
 
 describe('embed v1 proxy', () => {
@@ -30,7 +29,7 @@ describe('embed v1 proxy', () => {
           res.end('id: 3\nevent: message.delta\ndata: {"type":"message.delta","text":"hi"}\n\n');
           return;
         }
-        if (req.url?.startsWith('/embed/v1/config')) {
+        if (req.url?.includes('refuse')) {
           res.writeHead(403, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': 'https://shop.example' });
           res.end(JSON.stringify({ error: 'Origin "https://shop.example" is not allowed for this token' }));
           return;
@@ -76,10 +75,10 @@ describe('embed v1 proxy', () => {
   });
 
   it('passes runtime error statuses and bodies through, query string included', async () => {
-    const res = await config.GET(new Request('http://console.test/embed/v1/config?v=2', { headers: { Authorization: 'Bearer pk_x', Origin: 'https://shop.example' } }));
+    const res = await chat.POST(new Request('http://console.test/embed/v1/chat?refuse=1', { method: 'POST', headers: { Authorization: 'Bearer pk_x', Origin: 'https://shop.example' } }));
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: expect.stringContaining('not allowed') });
-    expect(seen.at(-1)!.url).toBe('/embed/v1/config?v=2');
+    expect(seen.at(-1)!.url).toBe('/embed/v1/chat?refuse=1');
   });
 
   it('hangs up on the runtime when the client disconnects', async () => {

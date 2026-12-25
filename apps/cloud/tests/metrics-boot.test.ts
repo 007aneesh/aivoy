@@ -42,11 +42,13 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-/** The last exported value of each invalidation type. */
-function failures(): Record<string, number> {
-  const points = payloads.at(-1)?.resourceMetrics.flatMap((r) => r.scopeMetrics).flatMap((s) => s.metrics).find((m) => m.name === 'aivoy.cache.invalidation_failed')?.sum?.dataPoints ?? [];
-  return Object.fromEntries(points.map((p) => [p.attributes.find((a) => a.key === 'type')?.value.stringValue, Number(p.asDouble ?? p.asInt)]));
+/** The last exported value of each label value of a counter. */
+function counts(name: string, label: string): Record<string, number> {
+  const points = payloads.at(-1)?.resourceMetrics.flatMap((r) => r.scopeMetrics).flatMap((s) => s.metrics).find((m) => m.name === name)?.sum?.dataPoints ?? [];
+  return Object.fromEntries(points.map((p) => [p.attributes.find((a) => a.key === label)?.value.stringValue, Number(p.asDouble ?? p.asInt)]));
 }
+
+const failures = () => counts('aivoy.cache.invalidation_failed', 'type');
 
 it('reports zero failed invalidations of every type at boot, then counts on the same series', async () => {
   await import('@/instrumentation-node');
@@ -56,6 +58,7 @@ it('reports zero failed invalidations of every type at boot, then counts on the 
   try {
     await flush();
     expect(failures()).toEqual({ key: 0, org: 0, env: 0, cred: 0, ikey: 0 });
+    expect(counts('aivoy.runtime.probe', 'outcome')).toEqual({ ready: 0, waiting: 0 });
 
     const { invalidate } = await import('@/lib/invalidate');
     await invalidate({ type: 'key', id: 'k1' });

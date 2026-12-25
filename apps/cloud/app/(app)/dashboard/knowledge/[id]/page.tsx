@@ -2,11 +2,13 @@ import { authorize } from '@aivoy/core';
 import { MAX_BLOB_BYTES, MAX_PAGES, UPLOAD_EXTENSIONS } from '@aivoy/knowledge';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { after } from 'next/server';
 import { ActionButton } from '@/components/ActionButton';
 import { ReadOnly } from '@/components/ReleaseBanner';
 import { Badge, Empty, PageHeader, Row, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
+import { keepRuntimeAwake } from '@/lib/runtimeReady';
 import { DOCUMENTS_SHOWN, getCollection, ServiceError } from '@/lib/services';
 import { deleteCollection, deleteDocument, deleteWebsite, retryDocument, syncWebsite } from '../actions';
 import { AutoRefresh, TextForm, UploadForm, WebsiteForm } from './forms';
@@ -29,6 +31,8 @@ export default async function CollectionPage({ params }: { params: Promise<{ id:
   const canEdit = authorize(actor.role, 'knowledge.edit');
   const websites = sources.filter((s) => s.type === 'crawl');
   const busy = counts.ready + counts.failed < counts.total || websites.some((s) => s.status === 'syncing');
+  // This page renders after every upload and again every 3 s while work is left.
+  if (busy) after(keepRuntimeAwake);
 
   return (
     <div>

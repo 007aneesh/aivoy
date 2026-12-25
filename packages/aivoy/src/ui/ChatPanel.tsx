@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useConcierge } from '../core/useConcierge';
 import { useConciergeContext } from '../core/ConciergeProvider';
 import { MessageBubble } from './MessageBubble';
 import { SuggestedPrompts } from './SuggestedPrompts';
 import { Composer } from './Composer';
 
+const noReadiness = { subscribe: () => () => {}, waking: () => false };
+
 const AIVOY_HOME = 'https://aivoy.vercel.app/';
 
 export function ChatPanel({ onClose }: { onClose: () => void }) {
-  const { assistant, theme, context } = useConciergeContext();
+  const { assistant, theme, context, readiness = noReadiness } = useConciergeContext();
+  const waking = useSyncExternalStore(readiness.subscribe, readiness.waking, noReadiness.waking);
   const { messages, isStreaming, send, stop, clear } = useConcierge();
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -68,7 +71,7 @@ export function ChatPanel({ onClose }: { onClose: () => void }) {
         ) : (
           <div className="aivoy-panel__messages">
             {messages.map((m) => (
-              <MessageBubble key={m.id} message={m} />
+              <MessageBubble key={m.id} message={m} waking={waking} />
             ))}
           </div>
         )}

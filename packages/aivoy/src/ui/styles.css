@@ -355,6 +355,8 @@
   30% { transform: translateY(-4px); opacity: 1; }
 }
 
+.aivoy-msg__waking { margin-top: 6px; font-size: 13px; color: var(--aivoy-muted); }
+
 .aivoy-msg__tools {
   display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;
 }

@@ -162,7 +162,7 @@ export function ChatWidget({ token, host }: { token: string; host: string }) {
               rows={[
                 ['OpenAI', <>e.g. <code className="code">gpt-4o-mini</code>, <code className="code">gpt-4o</code></>],
                 ['Anthropic', <>e.g. <code className="code">claude-sonnet-4-6</code></>],
-                ['Gemini', <>e.g. <code className="code">gemini-1.5-flash</code></>],
+                ['Gemini', <>e.g. <code className="code">gemini-3.6-flash</code></>],
                 ['Grok (xAI)', <>e.g. <code className="code">grok-3-mini</code></>],
                 ['Groq', <>Fast inference for Llama / Mixtral. OpenAI-compatible.</>],
               ]}

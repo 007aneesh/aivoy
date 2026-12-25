@@ -240,6 +240,33 @@ tests:
               summary: "Identity tokens refused: signature"
               description: "Usually a revoked or rotated identity key still used by the customer's server, or a clock skew. A burst of `signature` is someone guessing."
 
+  - name: the runtime does not wake
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runtime_probe_total{outcome="waiting", service_name="aivoy-console"}'
+        values: '0 6 12 18 18 18'
+      - series: 'aivoy_runtime_probe_total{outcome="ready", service_name="aivoy-console"}'
+        values: '0x5'
+    alert_rule_test:
+      - { eval_time: 1m, alertname: AivoyRuntimeNotWaking, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: AivoyRuntimeNotWaking
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The chat runtime does not answer the console"
+              description: "Visitors wait and then see an error. Check that the runtime service is running and that AIVOY_RUNTIME_URL points to it."
+
+  - name: a runtime that wakes after a wait is quiet
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runtime_probe_total{outcome="waiting", service_name="aivoy-console"}'
+        values: '0 8 16 16 16 16'
+      - series: 'aivoy_runtime_probe_total{outcome="ready", service_name="aivoy-console"}'
+        values: '0 0 1 1 1 1'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: AivoyRuntimeNotWaking, exp_alerts: [] }
+
   - name: cache invalidation failing
     interval: 1m
     input_series:
