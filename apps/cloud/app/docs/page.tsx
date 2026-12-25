@@ -189,7 +189,7 @@ export function ChatWidget({ token, host }: { token: string; host: string }) {
                 [<code key="n" className="code">name</code>, 'The function name the LLM calls.', 'camelCase, ≤ 48 chars. Match the verb the user might use ("search", "get", "create").'],
                 [<code key="d" className="code">description</code>, 'How the LLM decides whether to call this tool vs another.', 'This is the most important field. State both what it does AND when to use it. The LLM picks tools on description alone.'],
                 [<code key="i" className="code">inputSchema</code>, 'JSON Schema validating the args the LLM sends.', 'Use clear property descriptions, set sensible defaults, prefer enums over free-text where you can.'],
-                [<code key="w" className="code">webhookUrl</code>, 'The endpoint aivoy POSTs to.', 'Must be reachable from the public internet (your existing API works fine).'],
+                [<code key="w" className="code">webhookUrl</code>, 'The endpoint aivoy POSTs to.', 'Must be reachable from the public internet (your existing API works fine). Self-hosted: set AIVOY_WEBHOOK_ALLOW_PRIVATE=true to call addresses inside your network.'],
                 [<code key="r" className="code">renderAs</code>, 'Tells the widget to render the response as a card instead of letting the LLM summarize.', 'Use a built-in (listingCards, productCards, link) or your own custom key. Optional.'],
                 [<code key="e" className="code">enabled</code>, 'Whether this tool is exposed to the LLM right now.', 'Disable to A/B test descriptions or take a tool down without deleting.'],
               ]}

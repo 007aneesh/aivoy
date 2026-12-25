@@ -57,6 +57,7 @@ export function envToRaw(env: Env): Record<string, unknown> {
       maxRunMs: v('AIVOY_RUN_MAX_MS'),
       sessionMaxHours: v('AIVOY_SESSION_MAX_HOURS'),
       trustProxy: v('AIVOY_TRUST_PROXY'),
+      webhookAllowPrivate: v('AIVOY_WEBHOOK_ALLOW_PRIVATE'),
       limits: {
         ipPerMinute: v('AIVOY_LIMIT_IP_PER_MIN'),
         sessionPerMinute: v('AIVOY_LIMIT_SESSION_PER_MIN'),

@@ -3,8 +3,11 @@
  * from Last-Event-ID, client tool pause and resume, cancel across instances,
  * drain, wall time and the stale-run sweeper. Needs TEST_DATABASE_URL.
  */
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { schema, type Database } from '@aivoy/db';
 import type { ModelEvent } from '@aivoy/llm';
+import { createLogger } from '@aivoy/observability';
 import type { RunEvent } from '@aivoy/protocol';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -13,7 +16,7 @@ import type { ChatContext } from './context';
 import { RuntimeError } from './context';
 import { followRun } from './follow';
 import { RunManager, type RunManagerOptions } from './runner';
-import { collect, finishEvent, freshDatabase, toolFinish, reply, scriptedModel, seedContext, silentLogger, TEST_DATABASE_URL, until, usageEvent } from './test-support';
+import { collect, finishEvent, freshDatabase, toolFinish, reply, scriptedModel, seedContext, silentLogger, TEST_DATABASE_URL, until, usageEvent, weatherTool } from './test-support';
 
 const types = (events: { event: RunEvent }[]) => events.map((e) => e.event.type);
 
@@ -50,6 +53,34 @@ describe.skipIf(!TEST_DATABASE_URL)('RunManager', () => {
   async function conversation(m: RunManager, ctx: ChatContext) {
     return m.store.createConversation({ organizationId: ctx.organization.id, environmentId: ctx.environment.id, keyId: ctx.key.id, sessionId: 'sess-1' });
   }
+
+  it('refuses a tool on a private address: the run goes on, the log names the tool, the visitor sees no address', async () => {
+    const hits: string[] = [];
+    const server = createServer((q, s) => (hits.push(q.url!), s.end('"secret"')));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const tool = { ...weatherTool, webhookUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/` };
+    const ctx = await seedContext(database, { tools: [tool] });
+    const script = (): Parameters<typeof scriptedModel>[0] => [[{ type: 'tool-call', id: 'c1', name: 'getWeather', args: {} }, usageEvent, toolFinish], reply('Sorry.')];
+    const logs: string[] = [];
+    const logger = createLogger({ level: 'warn', write: (line) => void logs.push(line) });
+    const run = async (over: Partial<RunManagerOptions>) => {
+      const { m } = manager(script(), { invokeTool: undefined, logger, ...over });
+      const { runId } = await m.startTurn(ctx, (await conversation(m, ctx)).id, 'Weather?', []);
+      return JSON.stringify(await collect(followRun(m.store, bus, runId, 0)));
+    };
+    try {
+      const events = await run({});
+      expect(events).toContain('"reason":"stop"');
+      expect(events).not.toContain('127.0.0.1');
+      expect(hits).toEqual([]);
+      expect(logs.join('')).toMatch(/webhook\.blocked.*getWeather.*AIVOY_WEBHOOK_ALLOW_PRIVATE/);
+
+      await run({ webhookAllowPrivate: true });
+      expect(hits).toEqual(['/']);
+    } finally {
+      server.close();
+    }
+  });
 
   it('runs a turn detached, logs every event, stores the turn and records usage', async () => {
     const ctx = await seedContext(database);

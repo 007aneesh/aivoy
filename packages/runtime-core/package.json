@@ -15,13 +15,15 @@
     "@aivoy/core": "workspace:*",
     "@aivoy/db": "workspace:*",
     "@aivoy/llm": "workspace:*",
+    "@aivoy/net": "workspace:*",
     "@aivoy/observability": "workspace:*",
     "@aivoy/protocol": "workspace:*",
     "@aivoy/secrets": "workspace:*",
     "@opentelemetry/api": "~1.9.0",
     "drizzle-orm": "^0.36.4",
     "ioredis": "^6.1.1",
-    "jose": "^6.3.1"
+    "jose": "^6.3.1",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "@aivoy/config": "workspace:*",

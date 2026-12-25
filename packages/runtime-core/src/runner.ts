@@ -9,7 +9,7 @@ import { RuntimeError, type ChatContext, type ServerTool } from './context';
 import { knowledgeBlock, PassageBook, SEARCH_TOOL, type KnowledgePort, type Passage, type PassageBookState, type SearchOutcome } from './knowledge';
 import { buildSystemPrompt, historyBudget, toModelMessages, windowHistory } from './prompt';
 import { ActiveRunConflict, RunStore, type RunState, type StoredMessage } from './store';
-import { invokeWebhook } from './webhook';
+import { createWebhookEgress, invokeWebhook, type WebhookEgress } from './webhook';
 
 export interface RunManagerOptions {
   db: Db;
@@ -20,6 +20,8 @@ export interface RunManagerOptions {
   knowledge?: KnowledgePort;
   /** Runs a server tool. Defaults to the signed v1 webhook call. */
   invokeTool?: (ctx: ChatContext, tool: ServerTool, args: Record<string, unknown>, signal: AbortSignal, runId: string) => Promise<ToolOutcome>;
+  /** Lets webhooks reach private addresses. Off unless the operator turns it on. */
+  webhookAllowPrivate?: boolean;
   /** Text deltas are written at most this often, or once this many characters are buffered. */
   coalesce?: { ms: number; chars: number };
   /** A run that takes longer is stopped with `budget`. */
@@ -57,6 +59,7 @@ const runCounter = meter.createCounter('aivoy.runs', { description: 'Finished ru
 const firstTokenHistogram = meter.createHistogram('aivoy.run.first_token_ms', { description: 'Run start to first streamed text', unit: 'ms' });
 const durationHistogram = meter.createHistogram('aivoy.run.duration_ms', { description: 'Run duration, per resume segment', unit: 'ms' });
 const inFlightGauge = meter.createUpDownCounter('aivoy.runs.in_flight', { description: 'Runs executing on this instance' });
+const blockedCounter = meter.createCounter('aivoy.webhook.blocked', { description: 'Tool calls refused because the webhook address is private' });
 const lostCounter = meter.createCounter('aivoy.runs.lost', { description: 'Runs failed by the stale-run sweeper' });
 
 /**
@@ -149,6 +152,7 @@ export class RunManager {
   private readonly coalesce: { ms: number; chars: number };
   readonly maxWallMs: number;
   private readonly staleGraceMs: number;
+  private readonly egress: WebhookEgress;
 
   constructor(private readonly opts: RunManagerOptions) {
     this.store = new RunStore(opts.db);
@@ -156,6 +160,7 @@ export class RunManager {
     this.coalesce = opts.coalesce ?? { ms: 50, chars: 256 };
     this.maxWallMs = opts.maxWallMs ?? 120_000;
     this.staleGraceMs = opts.staleGraceMs ?? 60_000;
+    this.egress = createWebhookEgress({ allowPrivate: opts.webhookAllowPrivate });
   }
 
   /** Runs executing on this instance. */
@@ -169,6 +174,7 @@ export class RunManager {
     // and AivoyRunsStuckInFlight needs a finished-runs count even when no run ever finishes.
     announceModelMetrics();
     lostCounter.add(0);
+    blockedCounter.add(0);
     for (const provider of PROVIDERS) runCounter.add(0, { status: 'completed', reason: 'stop', provider });
     this.sweeper = setInterval(() => {
       void this.sweepStale().catch((error) => this.opts.logger.error('run.sweep_failed', { error }));
@@ -363,7 +369,7 @@ export class RunManager {
     try {
       const stored = l.inlineHistory ?? (await this.store.history(l.conversationId!));
       const info = modelInfo(ctx.model.provider, ctx.model.model);
-      const invoke = this.opts.invokeTool ?? defaultInvoke;
+      const invoke = this.opts.invokeTool ?? ((c, tool, args, s, id) => this.callWebhook(log, c, tool, args, s, id));
       // A quarter of the context window at most, so small models keep room for the conversation.
       const passageTokens = Math.floor(info.contextWindow / 4);
       if (settings?.mode === 'auto' && passages!.block === null) {
@@ -474,20 +480,25 @@ export class RunManager {
     if (status === 'failed') log.warn('run.failed', fields);
     else log.info(paused ? 'run.paused' : 'run.completed', fields);
   }
+
+  private async callWebhook(log: Logger, ctx: ChatContext, tool: ServerTool, args: Record<string, unknown>, signal: AbortSignal, runId: string): Promise<ToolOutcome> {
+    const out = await invokeWebhook(
+      tool,
+      args,
+      // Webhook payload field names are a public contract; the values are v2 ids.
+      { tenantId: ctx.organization.id, tokenId: ctx.key.id, signingSecret: ctx.organization.webhookSigningSecret, requestId: runId, user: ctx.user ?? null },
+      signal,
+      this.egress,
+    );
+    if (out.blocked) {
+      blockedCounter.add(1);
+      log.warn('webhook.blocked', { tool: tool.name, reason: out.blocked, hint: 'AIVOY_WEBHOOK_ALLOW_PRIVATE=true allows private addresses' });
+    }
+    return { ok: out.ok, result: out.result };
+  }
 }
 
 /** What the user said, latest first. */
 function userTexts(history: StoredMessage[]): string[] {
   return history.flatMap((m) => (m.role === 'user' ? [m.text] : [])).reverse();
-}
-
-async function defaultInvoke(ctx: ChatContext, tool: ServerTool, args: Record<string, unknown>, signal: AbortSignal, runId: string): Promise<ToolOutcome> {
-  const out = await invokeWebhook(
-    tool,
-    args,
-    // Webhook payload field names are a public contract; the values are v2 ids.
-    { tenantId: ctx.organization.id, tokenId: ctx.key.id, signingSecret: ctx.organization.webhookSigningSecret, requestId: runId, user: ctx.user ?? null },
-    signal,
-  );
-  return { ok: out.ok, result: out.result };
 }

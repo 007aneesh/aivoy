@@ -158,6 +158,7 @@ describe('runtime scope', () => {
       maxRunMs: 120_000,
       sessionMaxHours: 24,
       trustProxy: 0,
+      webhookAllowPrivate: false,
       limits: { ipPerMinute: 60, sessionPerMinute: 20, messagesPerSession: 200, keySessionsPerMinute: 120, keyPerMinute: 600, orgPerMinute: 1200, orgConcurrentRuns: 100 },
       retention: { conversationDays: 90, runStepsDays: 30 },
     });
@@ -182,6 +183,14 @@ describe('runtime scope', () => {
 
   it('still needs the master key: the runtime decrypts provider credentials', () => {
     expect(() => loadConfig({ scope: 'runtime', env: { DATABASE_URL: fullEnv.DATABASE_URL } })).toThrow(/AIVOY_MASTER_KEY is required/);
+  });
+
+  it('keeps tool webhooks off private addresses unless told otherwise, and says so at startup', () => {
+    expect(loadConfig({ scope: 'runtime', env: runtimeEnv }).runtime.webhookAllowPrivate).toBe(false);
+    expect(describeConfig(loadConfig({ scope: 'runtime', env: runtimeEnv })).join('\n')).not.toContain('PRIVATE ADDRESSES');
+    const open = loadConfig({ scope: 'runtime', env: { ...runtimeEnv, AIVOY_WEBHOOK_ALLOW_PRIVATE: 'true' } });
+    expect(open.runtime.webhookAllowPrivate).toBe(true);
+    expect(describeConfig(open).join('\n')).toContain('tool webhooks: PRIVATE ADDRESSES ALLOWED');
   });
 
   it('gives the console the runtime URL it proxies to', () => {

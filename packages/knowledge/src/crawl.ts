@@ -3,10 +3,10 @@ import * as cheerio from 'cheerio';
 import { and, eq } from 'drizzle-orm';
 import robotsParser from 'robots-parser';
 import { sha256 } from './blobs';
-import { checkUrl } from './check-url';
+import { checkUrl } from '@aivoy/net';
 import { CrawlConfig } from './crawl-config';
 import { saveDocument, type DocumentDeps } from './documents';
-import { PermanentError } from './errors';
+import { PermanentError } from '@aivoy/net';
 import { MIME } from './mime';
 import { USER_AGENT, type FetchedPage, type SafeFetch } from './safe-fetch';
 

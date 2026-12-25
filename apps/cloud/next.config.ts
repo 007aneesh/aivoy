@@ -9,7 +9,7 @@ loadEnvFiles(repoRoot);
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ['@aivoy/bus', '@aivoy/config', '@aivoy/core', '@aivoy/db', '@aivoy/container', '@aivoy/knowledge', '@aivoy/llm', '@aivoy/observability', '@aivoy/runtime-core', '@aivoy/secrets'],
+  transpilePackages: ['@aivoy/bus', '@aivoy/config', '@aivoy/core', '@aivoy/db', '@aivoy/container', '@aivoy/knowledge', '@aivoy/llm', '@aivoy/net', '@aivoy/observability', '@aivoy/runtime-core', '@aivoy/secrets'],
   // The job queue client. Both are dependencies of this app too, because Next.js loads external packages from here.
   serverExternalPackages: ['pg-boss', 'pg'],
   experimental: {

@@ -1,3 +1,4 @@
+import { BlockedAddressError, checkUrl } from '@aivoy/net';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { buildSnapshot, SEARCH_TOOL_NAME, type AssistantSnapshot, type KnowledgeSettings } from '@aivoy/core';
 import type { Db } from '@aivoy/db';
@@ -106,13 +107,26 @@ function assertToolName(name: string) {
   if (name === SEARCH_TOOL_NAME) throw new ServiceError(`${SEARCH_TOOL_NAME} is the name of aivoy's own knowledge search. Choose another name.`, 409);
 }
 
+/** Tells the person saving a tool what the runtime would only log. The runtime checks again on every call. */
+function assertWebhookUrl(fields: ToolFields, opts: { allowPrivate?: boolean }) {
+  // A tool saved before this check can still be turned off.
+  if (!fields.enabled) return;
+  try {
+    checkUrl(fields.webhookUrl, opts.allowPrivate, true);
+  } catch (e) {
+    if (e instanceof BlockedAddressError) throw new ServiceError(`${e.message} Whoever runs this aivoy can allow it with AIVOY_WEBHOOK_ALLOW_PRIVATE.`);
+    throw e;
+  }
+}
+
 function isUniqueViolation(e: unknown): boolean {
   return typeof e === 'object' && e !== null && 'code' in e && (e as { code?: string }).code === '23505';
 }
 
-export async function createTool(db: Db, actor: ServiceActor, fields: ToolFields): Promise<string> {
+export async function createTool(db: Db, actor: ServiceActor, fields: ToolFields, opts: { allowPrivate?: boolean } = {}): Promise<string> {
   can(actor, 'assistant.edit');
   assertToolName(fields.name);
+  assertWebhookUrl(fields, opts);
   try {
     return await db.transaction(async (tx) => {
       const [row] = await tx.insert(schema.tools).values({ organizationId: actor.organizationId, ...fields }).returning({ id: schema.tools.id });
@@ -125,9 +139,10 @@ export async function createTool(db: Db, actor: ServiceActor, fields: ToolFields
   }
 }
 
-export async function updateTool(db: Db, actor: ServiceActor, id: string, fields: ToolFields): Promise<void> {
+export async function updateTool(db: Db, actor: ServiceActor, id: string, fields: ToolFields, opts: { allowPrivate?: boolean } = {}): Promise<void> {
   can(actor, 'assistant.edit');
   assertToolName(fields.name);
+  assertWebhookUrl(fields, opts);
   try {
     await db.transaction(async (tx) => {
       const rows = await tx

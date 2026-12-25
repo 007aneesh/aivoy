@@ -207,6 +207,13 @@ groups:
           summary: "Identity tokens refused: {{ $labels.reason }}"
           description: "Usually a revoked or rotated identity key still used by the customer's server, or a clock skew. A burst of `signature` is someone guessing."
 
+      - alert: AivoyWebhookBlocked
+        expr: sum(increase(aivoy_webhook_blocked_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Tool calls to private addresses were refused"
+          description: "A tool points at a private address: someone is probing your network, or a tool inside it needs AIVOY_WEBHOOK_ALLOW_PRIVATE=true. Look for webhook.blocked in the runtime logs."
+
   - name: aivoy-console
     rules:
       # A service that sleeps when idle answers "not yet" for a minute or so. This is one that does not come up.

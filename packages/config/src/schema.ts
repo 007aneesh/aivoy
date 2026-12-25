@@ -96,6 +96,12 @@ export const RedisSchema = z
   .object({ url: z.string().url('REDIS_URL must be a URL') })
   .optional();
 
+/** Set by the environment as `true`/`false` or `1`/`0`. */
+const flag = z
+  .enum(['true', 'false', '1', '0'])
+  .default('false')
+  .transform((v) => v === 'true' || v === '1');
+
 /** The chat runtime (`apps/runtime`, ADR 0001). Every field has a default, so nothing new is required. */
 export const RuntimeSchema = z
   .object({
@@ -114,6 +120,8 @@ export const RuntimeSchema = z
      * client could forge.
      */
     trustProxy: z.coerce.number().int().min(0).max(10).default(0),
+    /** Lets tool webhooks reach private and loopback addresses. */
+    webhookAllowPrivate: flag,
     /** Instance defaults. Keys and organizations override them in the console. */
     limits: z
       .object({
@@ -134,12 +142,6 @@ export const RuntimeSchema = z
       .default({}),
   })
   .default({});
-
-/** Set by the environment as `true`/`false` or `1`/`0`. */
-const flag = z
-  .enum(['true', 'false', '1', '0'])
-  .default('false')
-  .transform((v) => v === 'true' || v === '1');
 
 /** Background jobs (`apps/worker`). Every field has a default. */
 export const WorkerSchema = z

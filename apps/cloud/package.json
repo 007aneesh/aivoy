@@ -20,6 +20,7 @@
     "@aivoy/db": "workspace:*",
     "@aivoy/knowledge": "workspace:*",
     "@aivoy/llm": "workspace:*",
+    "@aivoy/net": "workspace:*",
     "@aivoy/observability": "workspace:*",
     "@aivoy/runtime-core": "workspace:*",
     "@aivoy/secrets": "workspace:*",

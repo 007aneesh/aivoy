@@ -240,6 +240,23 @@ tests:
               summary: "Identity tokens refused: signature"
               description: "Usually a revoked or rotated identity key still used by the customer's server, or a clock skew. A burst of `signature` is someone guessing."
 
+  - name: one tool call to a private address
+    interval: 1m
+    input_series:
+      - series: 'aivoy_webhook_blocked_total{instance="a"}'
+        values: '0x5 1x30'
+      - series: 'aivoy_webhook_blocked_total{instance="b"}'
+        values: '0x35'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: AivoyWebhookBlocked, exp_alerts: [] }
+      - eval_time: 10m
+        alertname: AivoyWebhookBlocked
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Tool calls to private addresses were refused"
+              description: "A tool points at a private address: someone is probing your network, or a tool inside it needs AIVOY_WEBHOOK_ALLOW_PRIVATE=true. Look for webhook.blocked in the runtime logs."
+
   - name: the runtime does not wake
     interval: 1m
     input_series:

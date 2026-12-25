@@ -58,8 +58,8 @@ async function main() {
     renderAs: 'listingCards',
     enabled: true,
   };
-  if (existing) await svc.updateTool(db, actor, existing.id, tool);
-  else await svc.createTool(db, actor, tool);
+  if (existing) await svc.updateTool(db, actor, existing.id, tool, { allowPrivate: container.config.runtime.webhookAllowPrivate });
+  else await svc.createTool(db, actor, tool, { allowPrivate: container.config.runtime.webhookAllowPrivate });
 
   const { version } = await svc.publish(db, actor, 'development', 'Seeded by scripts/seed-test.ts');
   const { publicToken } = await svc.createKey(db, actor, { label: 'seeded', environment: 'development', allowedOrigins: [allowedOrigin], monthlyMessageCap: null });

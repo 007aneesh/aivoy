@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import { PermanentError } from './errors';
+import { PermanentError } from '@aivoy/net';
 import type { ParsedDocument } from './parse';
 
 export type Parser = (bytes: Uint8Array, mime: string) => Promise<ParsedDocument>;
