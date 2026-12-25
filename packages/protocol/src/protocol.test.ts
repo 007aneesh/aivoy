@@ -29,6 +29,16 @@ describe('SSE framing', () => {
   it('rejects unknown event types', () => {
     expect(RunEvent.safeParse({ type: 'message.created' }).success).toBe(false);
   });
+
+  it('throws on an unknown event by default, and skips it in lenient mode', () => {
+    const unknown = `id: 2\nevent: run.thinking\ndata: {"type":"run.thinking"}\n\n`;
+    const garbage = `id: 3\ndata: {not json\n\n`;
+    const wire = sseFrame(1, events[0]!) + unknown + garbage + sseFrame(4, events[2]!);
+    expect(() => parseSse(wire)).toThrow();
+    const lenient = parseSse(wire, { lenient: true });
+    expect(lenient.events.map((e) => e.id)).toEqual([1, 4]);
+    expect(lenient.skipped).toBe(2);
+  });
 });
 
 describe('requests', () => {

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | M3a built (see [As built](#m3a-as-built)); M3b built (see [M3b as built](#m3b-as-built)); M3c planned |
+| Status | M3a built (see [As built](#m3a-as-built)); M3b built (see [M3b as built](#m3b-as-built)); M3c built (see [M3c as built](#m3c-as-built)) |
 | Date | 2026-12-11 |
 | Design | [v2 architecture §7, §9, §10, §13, §14, §15, §21](./v2.md#22-milestones) |
 
@@ -215,9 +215,71 @@ Built as planned, with these choices made along the way:
 - **Doctor.** Warns about active keys with no allowed origins, which became server-to-server only.
 - **Follower fix (M3a bug).** `followRun` used its one grace wait per follow, so a stream could end before `run.completed` when steps arrived after a quiet spell. The grace now resets whenever new steps arrive; `follow.test.ts` reproduces the old failure.
 
-## M3c: v2 client and load test (outline)
+## M3c: v2 widget engine, metrics export, load test
 
-A v2 client in `packages/aivoy` that uses sessions, conversations and SSE resume, while v1 mode stays the default for existing installs. A k6 script for session bootstrap and message overhead with a mock model server, a baseline report, and alert rules.
+### Decisions (agreed with the repo owner)
+
+| Question | Decision |
+|---|---|
+| How the widget speaks v2 | **A new v2 engine** in `packages/aivoy/src/v2/`, built around server state: the server holds history, the widget streams run events, resumes with `Last-Event-ID` and posts client tool results. The v1 engine (browser-held history, NDJSON) stays as it is. The UI components and store are shared. |
+| Default protocol | **v1 stays the default.** `data-protocol="v2"` on the loader, or `protocol: 'v2'` in `Aivoy.mount`, opts in. Existing embeds that load a new bundle do not change. |
+| Identity in the widget | **A callback.** `Aivoy.mount({ getUserToken })` is called when a session starts or is renewed, so expired identity tokens are replaced. `Aivoy.identify()` attaches a visitor who signs in mid-chat; `Aivoy.logout()` drops the session. |
+| Metrics export | **Prometheus and OTLP.** A `/metrics` endpoint on its own port (`AIVOY_METRICS_PORT`, off by default) and OTLP metrics push when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Alert rules ship as a Prometheus rules file with `promtool` unit tests. |
+| Load test | **k6 script and CI smoke.** A mock model server, a seed script, a k6 script, a measured baseline report committed here, and a one-minute CI run whose thresholds fail the build on a regression. |
+
+### What exists today
+
+- `packages/aivoy/src/core/engine.ts` (`runTurn`) loops tool calls in the browser over a `ChatAdapter`; `adapters/proxy.ts` posts the whole history to `/embed/v1/chat` and reads NDJSON. `ConciergeProvider` wires it to a zustand store; `persistence.ts` keeps the thread in `localStorage`. The UI reads only the store plus `send`, `stop` and `clear`.
+- `standalone.tsx` mounts the widget for script-tag installs; `public/embed/loader.js` reads `data-token`, `data-host`, `data-target`.
+- `@aivoy/protocol` has the v2 schemas, `RunEvent` and `parseSse`, which throws on an unknown event type.
+- Metrics are recorded through the OpenTelemetry API in runtime-core, llm and the console, but no `MeterProvider` is registered, so they go nowhere. `startTelemetry` sets up traces only.
+- `packages/aivoy` has no tests.
+
+### Widget v2 engine
+
+- `v2/client.ts`: the protocol client. Starts a session (with the identity token from `getUserToken` when given), keeps `{ token, sessionId, expiresAt }` in `localStorage` per key, refreshes the token before it expires and on a 401, and starts a new session when refresh says the session ended. Streams SSE from `POST /messages` and `POST /client-tool-results`. On a dropped stream it reconnects to `GET /runs/:id/events` with `Last-Event-ID`, backing off 0.5, 1, 2 and 4 seconds, then reports the error.
+- `v2/engine.ts`: drives the shared store. `hydrate()` restores the conversation id, loads it from the server and resumes an active run. `send(text)` shows the user message at once and folds run events into the assistant message. Client tool requests run through the existing `ToolRegistry` and post their results. `stop()` cancels the run on the server. `clear()` starts a new conversation. Errors show the server's message; a 429 says when to retry.
+- `v2/map.ts`: server messages and run events to widget messages: text parts, tool chips, `ui` parts as cards.
+- `ConciergeProvider` takes either `adapter` (v1, unchanged) or `cloud` (v2). The v1 path moves into a controller with no behaviour change.
+- `@aivoy/protocol`: `parseSse(buffer, { lenient: true })` skips frames it does not recognise, so an older widget survives a newer server. The runtime and its tests keep the strict default.
+
+### Metrics and alerts
+
+- `startTelemetry` registers a `MeterProvider` with a Prometheus reader when `metricsPort` is set and an OTLP reader when `otlpEndpoint` is set; traces are unchanged. The runtime reads `AIVOY_METRICS_PORT`. The console exports by OTLP only (it often runs on serverless platforms).
+- `deploy/prometheus/aivoy-alerts.yml`: runtime down, run failure rate, lost runs, slow first token, LLM failure rate and breaker openings, maintenance failing or not running, rate-limit rejections and identity rejections spiking, console cache invalidations failing. Each rule has a `promtool test rules` case that fires it and one that keeps it quiet.
+- A contract test scrapes the real exporter and checks that every metric a rule uses exists under that name.
+
+### Load test
+
+- `loadtest/mock-llm.mjs`: an OpenAI-compatible streaming server with configurable latency and length, so the test measures aivoy, not a provider.
+- `loadtest/seed.ts`: an organization, a credential pointing at the mock, a published assistant and a key with high limits; prints the key.
+- `loadtest/k6/chat.js`: scenarios for session bootstrap and for a full message (session, conversation, message over SSE). Thresholds: session p95 under 150 ms, aivoy's own overhead to the first event p95 under 250 ms, errors under 1 percent.
+- `packages/loadtest/run.sh` starts the mock, seeds, starts the built runtime with the abuse limits lifted, and runs k6 (or the `grafana/k6` image). Built instead of a compose profile: the seed needs the runtime's master key and the runtime needs load-test limits, which a script passes more simply than compose files.
+- CI job `loadtest`: Postgres, migrate, seed, runtime, mock, then one minute of k6 with the thresholds.
+- `docs/architecture/m3c-baseline.md`: numbers measured on the development machine, in Postgres and Redis modes, with the machine and settings.
+
+### Monitoring
+
+The alert rules are the monitoring for M3a and M3b. The rules file is tested by `promtool` in CI, and the contract test fails if a metric is renamed. The v2 widget reports failures through the `onEvent` `error` event, as v1 does.
+
+### Tasks
+
+1. `parseSse` lenient mode; v2 protocol client with session renewal and stream resume, tested against a fake fetch.
+2. v2 engine and mapping, the provider's `cloud` mode, standalone `protocol`, `getUserToken`, `identify` and `logout`, loader `data-protocol`.
+3. Metrics export in `startTelemetry`, `AIVOY_METRICS_PORT`, the exporter contract test.
+4. Alert rules with promtool tests and a CI step.
+5. Mock model, seed, k6 script, `run.sh`, CI smoke job.
+6. Baseline measured and written up; README, DEPLOY.md, `.env.example`; e2e of the v2 widget in a browser against the runtime.
+
+## M3c as built
+
+Built as planned, with these differences and additions:
+
+- **Console proxy for v2.** Script-tag installs point at the console, so `apps/cloud/app/embed/v2/[...path]` forwards to the runtime's `/v2/*` (refusing dot segments), and the embed preflight now allows `GET` and `Last-Event-ID`. The runtime exposes `X-Aivoy-Run-Id` to browsers.
+- **Wire types in the widget.** `@aivoy/protocol` is private, so the widget bundles its code but keeps plain TypeScript copies of its types in `v2/wire.ts`; a compile-time test fails when they drift.
+- **Instruments were never exporting.** The OpenTelemetry metrics API has no proxy provider: every instrument created at import time (all of them) was bound to the no-op provider for good. They now come from `lazyMeter` in `@aivoy/observability`, which follows the global provider.
+- **Load test runner.** `packages/loadtest/run.sh` replaces the planned compose profile (see Load test above).
+- **Baseline.** [m3c-baseline.md](./m3c-baseline.md): no errors up to 50 sessions/s and 50 concurrent conversations on one runtime process; the Redis bus lowers aivoy's overhead at every load; one process tops out near one core.
 
 ## Out of scope for M3
 

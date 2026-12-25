@@ -14,8 +14,9 @@ function corsHeaders(origin: string | null): Record<string, string> {
   // only lets the preflight succeed.
   return {
     'Access-Control-Allow-Origin': origin ?? '*',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    // GET and Last-Event-ID: v2 resumes a run's event stream (/embed/v2/runs/:id/events).
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Last-Event-ID, X-Aivoy-Request-Id',
     'Access-Control-Max-Age': '86400',
   };
 }

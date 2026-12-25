@@ -43,6 +43,11 @@ export const TelemetrySchema = z.object({
   /** OTLP/HTTP endpoint. Tracing is off when unset. */
   otlpEndpoint: optionalUrl,
   sampleRatio: z.coerce.number().min(0).max(1).default(1),
+  /**
+   * Serves Prometheus metrics at `http://<host>:<port>/metrics` when set.
+   * Runtime only; keep the port off the public network.
+   */
+  metricsPort: z.coerce.number().int().min(1).max(65535).optional(),
 });
 
 /** Comma-separated list of retired master keys, still accepted for decryption during rotation. */

@@ -1,9 +1,9 @@
 import type { Database } from '@aivoy/db';
 import type { Logger } from '@aivoy/observability';
-import { metrics } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import { sql } from 'drizzle-orm';
 
-const runs = metrics.getMeter('aivoy.runtime').createCounter('aivoy.maintenance.runs', { description: 'Maintenance passes, by outcome' });
+const runs = lazyMeter('aivoy.runtime').createCounter('aivoy.maintenance.runs', { description: 'Maintenance passes, by outcome' });
 
 /** Arbitrary constant for `pg_try_advisory_xact_lock`: one instance manages partitions at a time. */
 const LOCK_ID = 7_314_002;

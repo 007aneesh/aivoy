@@ -37,7 +37,7 @@ export function corsHeaders(origin: string | null | undefined, methods: string):
     'Access-Control-Allow-Origin': origin ?? '*',
     'Access-Control-Allow-Methods': methods,
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, Last-Event-ID, X-Aivoy-Request-Id',
-    'Access-Control-Expose-Headers': 'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Aivoy-Request-Id',
+    'Access-Control-Expose-Headers': 'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Aivoy-Request-Id, X-Aivoy-Run-Id',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };

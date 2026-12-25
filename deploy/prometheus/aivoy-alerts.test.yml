@@ -1,0 +1,257 @@
+# promtool test rules deploy/prometheus/aivoy-alerts.test.yml
+# Each alert: one series set that fires it, one that must stay quiet.
+rule_files:
+  - aivoy-alerts.yml
+evaluation_interval: 1m
+
+tests:
+  - name: runtime down fires after 2 minutes, not before
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-runtime", instance="rt-1"}'
+        values: '1 1 0 0 0 0'
+      - series: 'up{job="aivoy-runtime", instance="rt-2"}'
+        values: '1 1 1 1 1 1'
+    alert_rule_test:
+      - { eval_time: 3m, alertname: AivoyRuntimeDown, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: AivoyRuntimeDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: aivoy-runtime, instance: rt-1 }
+            exp_annotations:
+              summary: "aivoy runtime rt-1 is not answering scrapes"
+              description: "No chat can be served by this instance. Check the process, its /api/health and its logs."
+
+  - name: run failure rate fires at 10 percent failed, ignores budget stops and low traffic
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_total{status="completed", reason="stop", provider="openai"}'
+        values: '0+54x30'
+      - series: 'aivoy_runs_total{status="failed", reason="error", provider="openai"}'
+        values: '0+6x30'
+      - series: 'aivoy_runs_total{status="failed", reason="budget", provider="anthropic"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AivoyRunFailureRateHigh
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "10% of chat runs are failing"
+              description: "Look for run.failed and llm.call_failed in the runtime logs; check the model provider status and credentials."
+
+  - name: run failure rate stays quiet when only budget stops fail
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_total{status="completed", reason="stop", provider="openai"}'
+        values: '0+60x30'
+      - series: 'aivoy_runs_total{status="failed", reason="budget", provider="openai"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - { eval_time: 20m, alertname: AivoyRunFailureRateHigh, exp_alerts: [] }
+
+  - name: run failure rate stays quiet with too little traffic to judge
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_total{status="failed", reason="error", provider="openai"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - { eval_time: 15m, alertname: AivoyRunFailureRateHigh, exp_alerts: [] }
+
+  - name: lost runs
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_lost_total{instance="rt-1"}'
+        values: '0 0 0 2 2 2'
+      - series: 'aivoy_runs_lost_total{instance="rt-2"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AivoyRunsLost
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: rt-1 }
+            exp_annotations:
+              summary: "2 runs were lost in 15 minutes"
+              description: "A runtime stopped mid-run (crash, OOM kill, deploy without drain) and the sweeper failed the run. Check restarts and the shutdown timeout."
+
+  - name: slow first token fires above 8 s p95, quiet at 2 s
+    interval: 1m
+    input_series:
+      - series: 'aivoy_run_first_token_ms_bucket{le="2500", provider="openai"}'
+        values: '0+1x40'
+      - series: 'aivoy_run_first_token_ms_bucket{le="10000", provider="openai"}'
+        values: '0+10x40'
+      - series: 'aivoy_run_first_token_ms_bucket{le="+Inf", provider="openai"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: AivoyFirstTokenSlow, exp_alerts: [] }
+      - eval_time: 30m
+        alertname: AivoyFirstTokenSlow
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "p95 time to first token is 9.583k ms"
+              description: "Compare with aivoy_llm_first_event_ms: if the model is slow too, it is the provider; if not, look at database latency and tool calls."
+
+  - name: first token fast enough stays quiet
+    interval: 1m
+    input_series:
+      - series: 'aivoy_run_first_token_ms_bucket{le="2500", provider="openai"}'
+        values: '0+10x40'
+      - series: 'aivoy_run_first_token_ms_bucket{le="+Inf", provider="openai"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - { eval_time: 30m, alertname: AivoyFirstTokenSlow, exp_alerts: [] }
+
+  - name: runs stuck in flight
+    interval: 1m
+    input_series:
+      - series: 'aivoy_runs_in_flight{instance="rt-1"}'
+        values: '3x40'
+      - series: 'aivoy_runs_total{instance="rt-1", status="completed", reason="stop", provider="openai"}'
+        values: '5x40'
+      - series: 'aivoy_runs_in_flight{instance="rt-2"}'
+        values: '3x40'
+      - series: 'aivoy_runs_total{instance="rt-2", status="completed", reason="stop", provider="openai"}'
+        values: '0+2x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: AivoyRunsStuckInFlight
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: rt-1 }
+            exp_annotations:
+              summary: "Runs on rt-1 have not finished in 15 minutes"
+              description: "Runs are executing but none finished. The model calls may hang past their timeouts; take a thread dump or restart the instance."
+
+  - name: model error rate per provider, cancellations do not count
+    interval: 1m
+    input_series:
+      - series: 'aivoy_llm_calls_total{provider="openai", outcome="ok"}'
+        values: '0+10x30'
+      - series: 'aivoy_llm_calls_total{provider="openai", outcome="unavailable"}'
+        values: '0+5x30'
+      - series: 'aivoy_llm_calls_total{provider="anthropic", outcome="ok"}'
+        values: '0+10x30'
+      - series: 'aivoy_llm_calls_total{provider="anthropic", outcome="cancelled"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AivoyModelErrorRateHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, provider: openai }
+            exp_annotations:
+              summary: "33.33% of openai model calls fail"
+              description: "Check the provider's status page and the outcome label for the kind of failure."
+
+  - name: credential rejected and breaker opened
+    interval: 1m
+    input_series:
+      - series: 'aivoy_llm_calls_total{provider="openai", outcome="auth_failed"}'
+        values: '0 0 1 1 1'
+      - series: 'aivoy_llm_calls_total{provider="anthropic", outcome="ok"}'
+        values: '0 5 10 15 20'
+      - series: 'aivoy_llm_breaker_opened_total{provider="gemini"}'
+        values: '0 0 0 1 1'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AivoyModelCredentialRejected
+        exp_alerts:
+          - exp_labels: { severity: critical, provider: openai }
+            exp_annotations:
+              summary: "openai refused an aivoy credential"
+              description: "An API key was revoked, expired or ran out of credit. Replace it under Credentials in the console."
+      - eval_time: 4m
+        alertname: AivoyCircuitBreakerOpen
+        exp_alerts:
+          - exp_labels: { severity: warning, provider: gemini }
+            exp_annotations:
+              summary: "The circuit breaker opened for gemini"
+              description: "Repeated transient failures from this provider. Requests fail over to fallback credentials where configured."
+
+  - name: maintenance failing twice fires, once does not
+    interval: 1m
+    input_series:
+      - series: 'aivoy_maintenance_runs_total{instance="rt-1", outcome="failed"}'
+        values: '0x10 1x10 2x10'
+      - series: 'aivoy_maintenance_runs_total{instance="rt-1", outcome="ok"}'
+        values: '1x10 1x10 2x10'
+    alert_rule_test:
+      - { eval_time: 15m, alertname: AivoyMaintenanceFailing, exp_alerts: [] }
+      - eval_time: 30m
+        alertname: AivoyMaintenanceFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: rt-1, outcome: failed }
+            exp_annotations:
+              summary: "Partition maintenance on rt-1 failed repeatedly in 30 minutes"
+              description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created and expired ones are not dropped."
+
+  - name: maintenance not running fires while runtimes are up, and counts skipped passes as alive
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-runtime", instance="rt-1"}'
+        values: '1x150'
+      - series: 'aivoy_maintenance_runs_total{instance="rt-1", outcome="ok"}'
+        values: '3x150'
+      - series: 'up{job="aivoy-runtime", instance="rt-2"}'
+        values: '1x150'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AivoyMaintenanceNotRunning
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "No runtime has run partition maintenance for over an hour"
+              description: "Rows will land in the default partitions and retention stops. Check that runtimes are up and maintenance.failed in the logs."
+
+  - name: maintenance skipped by every instance but one is alive
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-runtime", instance="rt-1"}'
+        values: '1x150'
+      - series: 'aivoy_maintenance_runs_total{instance="rt-1", outcome="skipped"}'
+        values: '0+0.1x150'
+    alert_rule_test:
+      - { eval_time: 2h, alertname: AivoyMaintenanceNotRunning, exp_alerts: [] }
+
+  - name: rate limit and identity rejections
+    interval: 1m
+    input_series:
+      - series: 'aivoy_ratelimit_rejected_total{scope="ip"}'
+        values: '0+120x30'
+      - series: 'aivoy_ratelimit_rejected_total{scope="key"}'
+        values: '0+6x30'
+      - series: 'aivoy_identity_rejected_total{reason="signature"}'
+        values: '0+30x30'
+      - series: 'aivoy_identity_rejected_total{reason="expired"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AivoyRateLimitRejectionsHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, scope: ip }
+            exp_annotations:
+              summary: "2/s requests refused by the ip limit"
+              description: "Either abuse (look for one IP or key in the logs) or limits set too low for real traffic (raise them under Limits)."
+      - eval_time: 25m
+        alertname: AivoyIdentityRejectionsHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, reason: signature }
+            exp_annotations:
+              summary: "Identity tokens refused: signature"
+              description: "Usually a revoked or rotated identity key still used by the customer's server, or a clock skew. A burst of `signature` is someone guessing."
+
+  - name: cache invalidation failing
+    interval: 1m
+    input_series:
+      - series: 'aivoy_cache_invalidation_failed_total{type="key", service_name="aivoy-console"}'
+        values: '0 0 1 1'
+      - series: 'aivoy_cache_invalidation_failed_total{type="org", service_name="aivoy-console"}'
+        values: '2 2 2 2'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AivoyCacheInvalidationFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, type: key }
+            exp_annotations:
+              summary: "The console could not publish key cache invalidations"
+              description: "Runtimes serve stale keys or settings for up to their cache TTL (30 s to 5 min). Check the bus: Postgres or Redis reachability from the console."

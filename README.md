@@ -24,6 +24,18 @@ Bring your own LLM, register your data sources as webhooks, paste a token. Aivoy
 
 That single tag installs a streaming chat widget anywhere — Webflow, Next.js, Shopify themes, plain HTML. Tools you registered in the dashboard become live actions the assistant can take against your existing API.
 
+To keep conversations on the server, so they survive reloads and follow a signed-in visitor to other devices, opt into protocol v2:
+
+```html
+<script>
+  // Optional: identify signed-in visitors. Your server signs the token with @aivoy/server.
+  window.aivoyGetUserToken = () => fetch('/api/aivoy-token').then((r) => (r.ok ? r.text() : null));
+</script>
+<script src="https://your-aivoy-host/embed/loader.js" data-token="pk_..." data-protocol="v2" async></script>
+```
+
+Call `window.Aivoy.identify()` after a visitor signs in and `window.Aivoy.logout()` when they sign out. React apps pass `cloud={{ client: new V2Client({ host, publishableKey, getUserToken }), storageKey }}` to `<Concierge>` instead of `adapter`.
+
 The whole stack is open and self-hostable: a multi-tenant Next.js cloud, a published npm widget, and a thin Cloudflare Worker proxy.
 
 ## What it isn't
@@ -87,6 +99,10 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 
 **Rate limits that hold across instances.** Token buckets per address, chat session, key and organization, plus concurrent-run and monthly caps, in Redis (one Lua call) or Postgres (one locked row). Keys and organizations override instance defaults in the console. Hot reads (keys, releases, snapshots, decrypted credentials) are cached in each runtime and invalidated by the console over the event bus.
 
+**A widget that resumes.** In protocol v2 the widget keeps no history of its own. It renews its 15-minute session token before it expires, reconnects a dropped stream from the last event it saw, and after a reload rejoins an answer still being written. Browser tools the model asks for run in the page and post their results back to the paused run.
+
+**Metrics, alerts and a load test.** The runtime serves Prometheus metrics (or pushes OTLP); 13 alert rules with `promtool` unit tests cover failures, lost runs, slow answers, model and credential errors, maintenance and abuse. A k6 test against a mock model measures what aivoy adds to each answer and runs in CI ([baseline](./docs/architecture/m3c-baseline.md)).
+
 **Partitioned history with retention.** Messages and run event logs are partitioned by month; a maintenance job under an advisory lock keeps partitions ahead and drops expired months whole.
 
 **Card rendering in two flavors.**
@@ -126,7 +142,7 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 aivoy/
 ├─ apps/
 │  ├─ cloud/                Next.js console; serves the widget bundles
-│  │  ├─ app/embed/         loader.js, standalone.js; v1/config and v1/chat forward to the runtime
+│  │  ├─ app/embed/         loader.js, standalone.js; v1/* and v2/* forward to the runtime
 │  │  ├─ app/(app)/dashboard/  Clerk-gated workspace
 │  │  └─ instrumentation*.ts   boots the container at server start
 │  ├─ runtime/              chat runtime: v2 API, v1 compatibility routes, SSE, session tokens
@@ -137,13 +153,15 @@ aivoy/
 │  ├─ container/            composition root and service lifecycle
 │  ├─ db/                   Drizzle schema, migrations (meta committed), database factory
 │  ├─ llm/                  LLM gateway: providers, retries, fallbacks, breaker, model registry
-│  ├─ observability/        structured logger, OpenTelemetry setup
+│  ├─ loadtest/             k6 load test, mock model server, seed
+│  ├─ observability/        structured logger, OpenTelemetry traces and metrics (Prometheus, OTLP)
 │  ├─ protocol/             wire protocol v2: request, response and run event schemas
 │  ├─ bus/                  event bus: Postgres LISTEN/NOTIFY or Redis pub/sub, run wake-ups and cache invalidations
 │  ├─ runtime-core/         agent loop, runs and their event log, identity, sessions, rate limits, caches, maintenance
 │  ├─ sdk-node/             `@aivoy/server`: sign identity tokens on the customer's server
 │  └─ secrets/              envelope encryption and master-key rotation
 ├─ deploy/docker/           image entrypoint (roles: console, runtime, migrate, doctor, cli)
+├─ deploy/prometheus/       alert rules, their tests, an example scrape config
 ├─ docs/architecture/       v2 design and ADRs
 ├─ Dockerfile               one image for every role
 └─ docker-compose.yml       local Postgres (pgvector); `--profile app` runs the image, `--profile redis` adds Redis

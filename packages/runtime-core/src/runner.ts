@@ -2,7 +2,7 @@ import type { Db } from '@aivoy/db';
 import { modelInfo, type ModelPort, type ToolSpec } from '@aivoy/llm';
 import type { Logger } from '@aivoy/observability';
 import type { ErrorCode, RunEvent, RunStopReason } from '@aivoy/protocol';
-import { metrics } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import { runAgent, type AgentDeps, type AgentResult, type ToolOutcome } from './agent';
 import type { EventBus } from '@aivoy/bus';
 import { RuntimeError, type ChatContext, type ServerTool } from './context';
@@ -47,7 +47,7 @@ interface Launch {
   isNew: boolean;
 }
 
-const meter = metrics.getMeter('aivoy.runtime');
+const meter = lazyMeter('aivoy.runtime');
 const runCounter = meter.createCounter('aivoy.runs', { description: 'Finished runs by status and stop reason' });
 const firstTokenHistogram = meter.createHistogram('aivoy.run.first_token_ms', { description: 'Run start to first streamed text', unit: 'ms' });
 const durationHistogram = meter.createHistogram('aivoy.run.duration_ms', { description: 'Run duration, per resume segment', unit: 'ms' });

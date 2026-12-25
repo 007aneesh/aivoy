@@ -34,6 +34,7 @@ export function envToRaw(env: Env): Record<string, unknown> {
       logLevel: v('LOG_LEVEL'),
       otlpEndpoint: v('OTEL_EXPORTER_OTLP_ENDPOINT'),
       sampleRatio: v('OTEL_TRACES_SAMPLER_ARG'),
+      metricsPort: v('AIVOY_METRICS_PORT'),
     },
     secrets: {
       provider: v('AIVOY_SECRETS_PROVIDER'),

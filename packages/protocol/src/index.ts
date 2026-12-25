@@ -160,9 +160,15 @@ export function sseFrame(id: number, event: RunEvent): string {
   return `id: ${id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
 
-/** Parses SSE frames from a text buffer. Returns parsed events and the unconsumed remainder. */
-export function parseSse(buffer: string): { events: { id: number | null; event: RunEvent }[]; rest: string } {
+/**
+ * Parses SSE frames from a text buffer. Returns parsed events and the
+ * unconsumed remainder. Strict by default: an unknown event throws. With
+ * `lenient`, clients skip frames they do not understand (and count them in
+ * `skipped`), so an older widget keeps working when the server adds an event.
+ */
+export function parseSse(buffer: string, opts: { lenient?: boolean } = {}): { events: { id: number | null; event: RunEvent }[]; rest: string; skipped: number } {
   const events: { id: number | null; event: RunEvent }[] = [];
+  let skipped = 0;
   const frames = buffer.split('\n\n');
   const rest = frames.pop() ?? '';
   for (const frame of frames) {
@@ -173,7 +179,19 @@ export function parseSse(buffer: string): { events: { id: number | null; event: 
       else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
     }
     if (!data.length) continue; // comments and keep-alives
-    events.push({ id, event: RunEvent.parse(JSON.parse(data.join('\n'))) });
+    if (!opts.lenient) {
+      events.push({ id, event: RunEvent.parse(JSON.parse(data.join('\n'))) });
+      continue;
+    }
+    let parsed: ReturnType<typeof RunEvent.safeParse>;
+    try {
+      parsed = RunEvent.safeParse(JSON.parse(data.join('\n')));
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (parsed.success) events.push({ id, event: parsed.data });
+    else skipped++;
   }
-  return { events, rest };
+  return { events, rest, skipped };
 }

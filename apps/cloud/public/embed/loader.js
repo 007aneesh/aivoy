@@ -6,6 +6,11 @@
  *
  * The loader reads `data-token` from its own <script> tag, derives the host
  * from its src URL, and lazy-loads the standalone widget bundle.
+ *
+ * Protocol v2 (the server keeps conversations): add data-protocol="v2". To
+ * identify signed-in visitors, define window.aivoyGetUserToken before the
+ * loader runs; it returns a token your server signs with @aivoy/server, or
+ * null. Call window.Aivoy.identify() after a visitor signs in.
  */
 (function () {
   if (typeof window === 'undefined') return;
@@ -45,6 +50,7 @@
   if (explicitHost) host = explicitHost;
 
   var target = self.getAttribute('data-target') || undefined;
+  var protocol = self.getAttribute('data-protocol') === 'v2' ? 'v2' : 'v1';
 
   var bundle = document.createElement('script');
   bundle.src = host + '/embed/standalone.js';
@@ -54,7 +60,13 @@
       console.error('[aivoy] loader: bundle loaded but window.Aivoy.mount is missing');
       return;
     }
-    window.Aivoy.mount({ token: token, host: host, target: target }).catch(function (err) {
+    window.Aivoy.mount({
+      token: token,
+      host: host,
+      target: target,
+      protocol: protocol,
+      getUserToken: window.aivoyGetUserToken,
+    }).catch(function (err) {
       console.error('[aivoy] mount failed:', err);
     });
   };

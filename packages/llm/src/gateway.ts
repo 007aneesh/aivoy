@@ -1,4 +1,5 @@
 import { metrics, SpanStatusCode, trace } from '@opentelemetry/api';
+import { lazyMeter } from '@aivoy/observability/metrics';
 import { classifyError, ModelError } from './errors';
 import { leakGuard } from './plugins';
 import { createModel, type ModelFactory } from './providers';
@@ -38,7 +39,7 @@ const DEFAULTS = {
 };
 
 const tracer = trace.getTracer('aivoy.llm');
-const meter = metrics.getMeter('aivoy.llm');
+const meter = lazyMeter('aivoy.llm');
 const callCounter = meter.createCounter('aivoy.llm.calls', { description: 'Model calls by outcome' });
 const firstEventHistogram = meter.createHistogram('aivoy.llm.first_event_ms', { description: 'Time to the first model event', unit: 'ms' });
 const breakerCounter = meter.createCounter('aivoy.llm.breaker_opened', { description: 'Circuit breaker openings per credential' });
