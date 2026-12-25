@@ -6,7 +6,7 @@
 
 Bring your own LLM, register your data sources as webhooks, paste a token. Aivoy handles streaming, tool calls, multi-tenancy, rate limits, and rendering — without you owning a chat backend.
 
-[Documentation](./apps/cloud/app/docs/page.tsx) · [Deploy](./DEPLOY.md)
+[Documentation](./apps/cloud/app/docs/page.tsx) · [Deploy](./DEPLOY.md) · [v2 architecture](./docs/architecture/v2.md)
 
 </div>
 
