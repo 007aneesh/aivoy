@@ -74,8 +74,24 @@ export type SessionResponse = z.infer<typeof SessionResponse>;
 
 export const ToolDisplay = z.object({ renderAs: z.string().nullable() });
 
+/** A source behind a statement. `number` counts from 1 within a message, in the order sources are first cited. */
+export const Citation = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  /** Headings above the passage, outermost first. */
+  headingPath: z.array(z.string()),
+  /** The web page it comes from, or null for files and texts. */
+  url: z.string().nullable(),
+});
+export type Citation = z.infer<typeof Citation>;
+
 export const MessagePart = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: z.string() }),
+  z.object({
+    type: z.literal('text'),
+    text: z.string(),
+    /** `offset` is where in `text` the citation stands, in UTF-16 units. */
+    citations: z.array(Citation.extend({ offset: z.number().int().nonnegative() })).optional(),
+  }),
   z.object({ type: z.literal('tool'), callId: z.string(), name: z.string(), status: z.enum(['ok', 'error']), display: ToolDisplay }),
   z.object({ type: z.literal('ui'), component: z.string(), props: z.unknown() }),
 ]);
@@ -140,6 +156,8 @@ export type RunStopReason = z.infer<typeof RunStopReason>;
 export const RunEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('run.started'), runId: z.string(), conversationId: z.string().nullable() }),
   z.object({ type: z.literal('message.delta'), text: z.string() }),
+  /** Belongs at the end of the text streamed so far. */
+  Citation.extend({ type: z.literal('citation') }),
   z.object({ type: z.literal('tool.started'), callId: z.string(), name: z.string(), display: ToolDisplay }),
   z.object({ type: z.literal('tool.completed'), callId: z.string(), name: z.string(), status: z.enum(['ok', 'error']), display: ToolDisplay }),
   z.object({ type: z.literal('ui.part'), component: z.string(), props: z.unknown() }),

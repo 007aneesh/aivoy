@@ -15,6 +15,7 @@ export type {
   ChatRequest,
   ConciergeEvent,
   Message,
+  Citation,
   MessagePart,
   PersistenceConfig,
   Role,

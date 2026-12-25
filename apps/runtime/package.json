@@ -14,6 +14,7 @@
     "@aivoy/config": "workspace:*",
     "@aivoy/container": "workspace:*",
     "@aivoy/db": "workspace:*",
+    "@aivoy/knowledge": "workspace:*",
     "@aivoy/llm": "workspace:*",
     "@aivoy/observability": "workspace:*",
     "@aivoy/protocol": "workspace:*",

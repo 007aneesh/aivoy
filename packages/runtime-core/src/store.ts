@@ -2,10 +2,11 @@ import { schema, type Db, type Run } from '@aivoy/db';
 import type { ModelMessage, ProviderName, ToolCall, ToolSpec } from '@aivoy/llm';
 import type { Message, MessagePart, RunEvent } from '@aivoy/protocol';
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import type { PassageBookState, StoredCitation } from './knowledge';
 import type { ConversationAccess } from './sessions';
 
-/** A stored turn: a model message plus, for tool results, how the widget renders it. */
-export type StoredMessage = ModelMessage & { renderAs?: string | null };
+/** A stored turn: a model message plus what only the widget needs: how to render a tool result, and an answer's sources. */
+export type StoredMessage = ModelMessage & { renderAs?: string | null; citations?: StoredCitation[] };
 
 /**
  * What a paused v2 run needs to continue on any instance. The history itself
@@ -19,6 +20,8 @@ export interface RunState {
   rounds: number;
   /** Browser tools the client offered for this message, offered again on resume. */
   clientTools: ToolSpec[];
+  /** Passages the model has seen this turn. */
+  knowledge?: PassageBookState;
 }
 
 /** A second run for a conversation that already has an active one. */
@@ -247,7 +250,7 @@ export function projectMessages(rows: { id: string; createdAt: Date; message: St
       out.push(current);
     }
     if (message.role === 'assistant') {
-      if (message.text) current.parts.push({ type: 'text', text: message.text });
+      if (message.text) current.parts.push({ type: 'text', text: message.text, ...(message.citations?.length ? { citations: message.citations } : {}) });
     } else {
       const renderAs = message.renderAs ?? null;
       const part: MessagePart = { type: 'tool', callId: message.callId, name: message.name, status: message.isError ? 'error' : 'ok', display: { renderAs } };

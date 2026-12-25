@@ -101,9 +101,11 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 
 **A widget that resumes.** In protocol v2 the widget keeps no history of its own. It renews its 15-minute session token before it expires, reconnects a dropped stream from the last event it saw, and after a reload rejoins an answer still being written. Browser tools the model asks for run in the page and post their results back to the paused run.
 
-**Knowledge ingestion.** Upload PDF, DOCX, HTML, Markdown, CSV or text files, crawl a website, or write text in the console. A worker splits them into passages by heading and embeds them with your own OpenAI, Gemini or compatible key. Re-syncs pay only for passages that changed, and a failed update leaves the old version in use. The crawler refuses private addresses. Answers that search and cite this content come in M5b ([plan](./docs/architecture/m5-plan.md)).
+**Knowledge ingestion.** Upload PDF, DOCX, HTML, Markdown, CSV or text files, crawl a website, or write text in the console. A worker splits them into passages by heading and embeds them with your own OpenAI, Gemini or compatible key. Re-syncs pay only for passages that changed, and a failed update leaves the old version in use. The crawler refuses private addresses.
 
-**Metrics, alerts and a load test.** The runtime serves Prometheus metrics (or pushes OTLP); 19 alert rules with `promtool` unit tests cover failures, lost runs, slow answers, model and credential errors, maintenance, abuse and knowledge ingestion. A k6 test against a mock model measures what aivoy adds to each answer and runs in CI ([baseline](./docs/architecture/m3c-baseline.md)).
+**Answers with sources.** The assistant searches your documents by meaning and by keywords, merges both rankings, and answers from the best passages. Every citation is checked against the passages the model was given before a visitor sees it, and the widget links to the web page behind it. Choose per assistant whether to search before every answer or let the model decide. Search trouble never blocks a reply: it falls back to keywords, then to an answer that says it cannot look things up, and raises an alert ([plan](./docs/architecture/m5-plan.md)).
+
+**Metrics, alerts and a load test.** The runtime serves Prometheus metrics (or pushes OTLP); 22 alert rules with `promtool` unit tests cover failures, lost runs, slow answers, model and credential errors, maintenance, abuse, knowledge ingestion and search. A k6 test against a mock model measures what aivoy adds to each answer and runs in CI ([baseline](./docs/architecture/m3c-baseline.md)).
 
 **Partitioned history with retention.** Messages and run event logs are partitioned by month; a maintenance job under an advisory lock keeps partitions ahead and drops expired months whole.
 
@@ -160,7 +162,7 @@ aivoy/
 │  ├─ observability/        structured logger, OpenTelemetry traces and metrics (Prometheus, OTLP)
 │  ├─ protocol/             wire protocol v2: request, response and run event schemas
 │  ├─ bus/                  event bus: Postgres LISTEN/NOTIFY or Redis pub/sub, run wake-ups and cache invalidations
-│  ├─ knowledge/            parsers, chunking, crawler with its fetch guard, job queue, file storage
+│  ├─ knowledge/            parsers, chunking, crawler with its fetch guard, job queue, file storage, hybrid search
 │  ├─ runtime-core/         agent loop, runs and their event log, identity, sessions, rate limits, caches, maintenance
 │  ├─ sdk-node/             `@aivoy/server`: sign identity tokens on the customer's server
 │  └─ secrets/              envelope encryption and master-key rotation

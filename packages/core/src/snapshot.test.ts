@@ -52,6 +52,27 @@ describe('buildSnapshot', () => {
   });
 });
 
+describe('knowledge', () => {
+  const knowledge = (ids: string[], mode: 'auto' | 'tool' = 'auto') => buildSnapshot(draft({ knowledge: { collectionIds: ids, mode } }));
+
+  it('is absent without collections, so drafts from before it existed still equal their version', () => {
+    const before = buildSnapshot(draft());
+    expect('knowledge' in before).toBe(false);
+    expect(snapshotsEqual(before, buildSnapshot(draft({ knowledge: null })))).toBe(true);
+    expect(snapshotsEqual(before, knowledge([]))).toBe(true);
+  });
+
+  it('pins the collections in one order and reports changes', () => {
+    expect(knowledge(['b', 'a', 'b']).knowledge).toEqual({ collectionIds: ['a', 'b'], mode: 'auto' });
+    expect(parseSnapshot(JSON.parse(JSON.stringify(knowledge(['a'])))).knowledge).toEqual({ collectionIds: ['a'], mode: 'auto' });
+    const none = buildSnapshot(draft());
+    const summary = (a: typeof none, b: typeof none) => diffSnapshots(a, b).map((c) => c.summary);
+    expect(summary(none, knowledge(['a']))).toEqual(['knowledge added']);
+    expect(summary(knowledge(['a']), knowledge(['a'], 'tool'))).toEqual(['knowledge changed']);
+    expect(summary(knowledge(['a']), none)).toEqual(['knowledge removed']);
+  });
+});
+
 describe('parseSnapshot', () => {
   it('round-trips a built snapshot', () => {
     const s = buildSnapshot(draft());

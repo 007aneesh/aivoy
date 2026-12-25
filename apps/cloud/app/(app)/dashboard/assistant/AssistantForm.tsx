@@ -14,13 +14,15 @@ export interface AssistantFormProps {
     providerCredentialId: string | null;
     avatarUrl: string | null;
     theme: Record<string, unknown> | null;
+    knowledge: { collectionIds: string[]; mode: 'auto' | 'tool' } | null;
   } | null;
   providers: { id: string; label: string; provider: string; model: string }[];
+  collections: { id: string; name: string; documents: number }[];
 }
 
 const PRESET_ACCENTS = ['#6d28d9', '#2563eb', '#059669', '#dc2626', '#d97706', '#0f172a'];
 
-export function AssistantForm({ initial, providers }: AssistantFormProps) {
+export function AssistantForm({ initial, providers, collections }: AssistantFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -30,6 +32,8 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
   const themePosition = (initial?.theme?.['position'] as string | undefined) ?? 'bottom-right';
 
   const [accent, setAccent] = useState(themeAccent);
+  // React resets the form after a save, and a menu goes back to the default it was created with.
+  // The keys below create it again when the saved value changes; without them, a second save would undo the first.
 
   return (
     <form
@@ -55,6 +59,7 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
         </Field>
         <Field label="Active provider" hint="Which LLM credential answers messages.">
           <Select
+            key={initial?.providerCredentialId ?? ''}
             name="providerCredentialId"
             defaultValue={initial?.providerCredentialId ?? ''}
             disabled={providers.length === 0}
@@ -109,6 +114,36 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
         />
       </Field>
 
+      <h3 style={{ marginTop: 8, marginBottom: 4 }}>Knowledge</h3>
+      <p className="muted text-sm" style={{ marginTop: 0, marginBottom: 8 }}>
+        The assistant answers from these collections and shows visitors the sources it used: titles, and links for web pages.
+      </p>
+      {collections.length === 0 ? (
+        <p className="muted text-sm" style={{ marginBottom: 12 }}>
+          No collections yet. Create one on the <a href="/dashboard/knowledge">Knowledge page</a>.
+        </p>
+      ) : (
+        <div className="form-2col">
+          <fieldset style={{ border: 0, padding: 0, margin: '0 0 12px' }}>
+            <legend className="text-sm" style={{ padding: 0, marginBottom: 6 }}>Collections</legend>
+            {collections.map((c) => (
+              <label key={c.id} className="row" style={{ gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                <input type="checkbox" name="collectionIds" value={c.id} defaultChecked={initial?.knowledge?.collectionIds.includes(c.id) ?? false} />
+                <span>
+                  {c.name} <span className="muted text-sm">({c.documents} {c.documents === 1 ? 'document' : 'documents'})</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <Field label="When to search" hint="Automatic is more reliable and adds up to 4,000 input tokens to each message. The other option costs less when most messages need no documents.">
+            <Select key={initial?.knowledge?.mode ?? 'auto'} name="knowledgeMode" defaultValue={initial?.knowledge?.mode ?? 'auto'}>
+              <option value="auto">Before every answer (automatic)</option>
+              <option value="tool">When the model decides to</option>
+            </Select>
+          </Field>
+        </div>
+      )}
+
       <h3 style={{ marginTop: 8, marginBottom: 4 }}>Theme</h3>
       <p className="muted text-sm" style={{ marginTop: 0, marginBottom: 8 }}>
         Visual customization for the embedded widget. All fields are optional.
@@ -154,7 +189,7 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
         </Field>
 
         <Field label="Color mode" hint="Match user's OS, or force one.">
-          <Select name="themeMode" defaultValue={themeMode}>
+          <Select key={themeMode} name="themeMode" defaultValue={themeMode}>
             <option value="auto">Auto (follow OS)</option>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
@@ -163,7 +198,7 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
       </div>
 
       <Field label="Launcher position" hint="Where the floating chat button sits on the page.">
-        <Select name="themePosition" defaultValue={themePosition}>
+        <Select key={themePosition} name="themePosition" defaultValue={themePosition}>
           <option value="bottom-right">Bottom right</option>
           <option value="bottom-left">Bottom left</option>
         </Select>

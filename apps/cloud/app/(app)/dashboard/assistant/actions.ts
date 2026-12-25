@@ -2,6 +2,8 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
+import { KNOWLEDGE_MODES } from '@aivoy/core';
+import { MAX_COLLECTIONS } from '@aivoy/knowledge';
 import { runAction, type ActionResult } from '@/lib/actions';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
@@ -79,6 +81,8 @@ const Schema = z.object({
   ),
   themeMode: z.enum(['auto', 'light', 'dark']).optional(),
   themePosition: z.enum(['bottom-right', 'bottom-left']).optional(),
+  collectionIds: z.array(z.string().uuid()).max(MAX_COLLECTIONS, `Choose at most ${MAX_COLLECTIONS} collections`),
+  knowledgeMode: z.enum(KNOWLEDGE_MODES),
 });
 
 /** Saves the draft. Live chat changes only when someone publishes it. */
@@ -95,6 +99,8 @@ export async function saveAssistant(formData: FormData): Promise<ActionResult> {
       themeAccent: formData.get('themeAccent'),
       themeMode: formData.get('themeMode') || undefined,
       themePosition: formData.get('themePosition') || undefined,
+      collectionIds: formData.getAll('collectionIds'),
+      knowledgeMode: formData.get('knowledgeMode') || 'auto',
     });
 
     const theme: Record<string, unknown> = {};
@@ -110,6 +116,7 @@ export async function saveAssistant(formData: FormData): Promise<ActionResult> {
       providerCredentialId: parsed.providerCredentialId ?? null,
       avatarUrl: parsed.avatarUrl ?? null,
       theme,
+      knowledge: parsed.collectionIds.length ? { collectionIds: parsed.collectionIds, mode: parsed.knowledgeMode } : null,
     });
 
     revalidatePath('/dashboard', 'layout');

@@ -1,4 +1,5 @@
 import type { Message, ToolCallRecord } from '../core/types';
+import { CitedText, Sources } from './Citations';
 import { CardRenderer } from './cards/CardRenderer';
 
 const TOOL_LABEL_OVERRIDES: Record<string, { running: string; error: string }> = {
@@ -41,7 +42,7 @@ export function MessageBubble({ message }: { message: Message }) {
           if (part.kind === 'text') {
             return (
               <div key={i} className="aivoy-msg__text">
-                {part.text}
+                <CitedText text={part.text} citations={part.citations} />
                 {message.pending && i === message.parts.length - 1 && (
                   <span className="aivoy-msg__caret" aria-hidden>▍</span>
                 )}
@@ -62,6 +63,7 @@ export function MessageBubble({ message }: { message: Message }) {
             </div>
           );
         })}
+        <Sources parts={message.parts} />
         {message.pending && message.parts.length === 0 && (
           <div className="aivoy-msg__typing" aria-label="Thinking">
             <span /><span /><span />

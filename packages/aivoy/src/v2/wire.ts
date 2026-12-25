@@ -36,8 +36,15 @@ export interface ToolDisplay {
   renderAs: string | null;
 }
 
+export interface Citation {
+  number: number;
+  title: string;
+  headingPath: string[];
+  url: string | null;
+}
+
 export type MessagePart =
-  | { type: 'text'; text: string }
+  | { type: 'text'; text: string; citations?: (Citation & { offset: number })[] }
   | { type: 'tool'; callId: string; name: string; status: 'ok' | 'error'; display: ToolDisplay }
   | { type: 'ui'; component: string; props?: unknown };
 
@@ -75,6 +82,7 @@ export type RunStopReason = 'stop' | 'length' | 'max_steps' | 'budget' | 'awaiti
 export type RunEvent =
   | { type: 'run.started'; runId: string; conversationId: string | null }
   | { type: 'message.delta'; text: string }
+  | ({ type: 'citation' } & Citation)
   | { type: 'tool.started'; callId: string; name: string; display: ToolDisplay }
   | { type: 'tool.completed'; callId: string; name: string; status: 'ok' | 'error'; display: ToolDisplay }
   | { type: 'ui.part'; component: string; props?: unknown }

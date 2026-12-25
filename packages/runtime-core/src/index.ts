@@ -20,6 +20,7 @@ export { TtlCache } from './cache';
 export { effectiveLimits, LimitPolicy, type LimitCheck, type LimitDefaults, type LimitError } from './limits';
 export { createRateLimiter, MemoryRateLimiter, PostgresRateLimiter, RedisRateLimiter, type BucketRule, type RateLimiter, type TakeResult } from './ratelimit';
 export { buildSystemPrompt, estimateTokens, historyBudget, summarizeForModel, toModelMessages, windowHistory } from './prompt';
+export { type KnowledgePort, type Passage } from './knowledge';
 export { RunManager, type RunManagerOptions } from './runner';
 export { ACTIVE_STATUSES, ActiveRunConflict, projectMessages, RunStore, type RunPatch, type RunState, type StoredMessage } from './store';
 export { invokeWebhook, type WebhookResult } from './webhook';

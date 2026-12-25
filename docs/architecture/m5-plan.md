@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Design | [v2.md](./v2.md) §11 (knowledge), §9.2 (context builder), §12 (data model), §14 (worker), §22 (milestones) |
-| Status | M5a built. Decisions and the M5a schema agreed with the repo owner on 2026-12-25 |
+| Status | M5a and M5b built. Decisions and the M5a schema agreed with the repo owner on 2026-12-25 |
 | Exit criteria | Upload, ask, receive a cited answer. Retrieval and answer-quality baselines recorded in evals and checked in CI |
 
 M5 ships as three stacked pull requests:
@@ -130,14 +130,120 @@ Differences from the plan above, and why:
 - The worker reports some counters as zero when it starts. A refused key is not retried, and Prometheus `increase()` misses a count whose first sample is already 1.
 - aivoy has no way to delete an organization yet. Doing it in SQL leaves its files in S3.
 
-## M5b: cited answers (outline)
+## M5b: cited answers
 
-- **Search:** vector and full-text queries in parallel, merged with reciprocal rank fusion, then a score threshold. Below it, the model is told that nothing relevant was found.
-- **Small tenants:** pgvector applies filters after its index scan, so a small collection inside a large table can come back short. Collections under a size limit use an exact scan; larger ones use the index with `hnsw.iterative_scan`. The limit is set from a measurement.
-- **Prompt:** passages go after the persona, numbered and marked as untrusted data, so the cached prefix stays the same.
-- **Citations:** a new `citation` event and message part. The v2 widget skips events it does not know, so widgets already deployed keep working. The server checks every citation number against the passages it sent and drops the rest.
-- **Snapshot:** gains an optional `knowledge` section, so versions published before M5 stay valid. A version pins which collections it uses, not their content: a re-sync is live at once, without a publish.
-- **Latency:** automatic mode adds an embedding call before the first token. It is measured and reported separately from aivoy's own overhead.
+Status: contract, schema and the decisions at the end of this section agreed with the repo owner on 2026-12-25.
+
+### What the code does today, and what follows from it
+
+| Finding | Consequence |
+|---|---|
+| The widget's `fromWire` treats every message part it does not know as a tool call, then fails on its missing name | The outline's new `citation` message part would break a widget that restores a conversation. Citations become an optional field on the existing text part instead |
+| `parseSse` skips events it does not know | A new `citation` run event is safe for older widgets |
+| The system prompt comes before the chat history, and providers cache the longest unchanged prefix | Passages in the system prompt would end the cached prefix before the history on every turn. They go next to the visitor's question instead |
+| `AssistantSnapshot` strips unknown keys, and equal snapshots share a version | An optional `knowledge` section keeps old versions valid. It is left out when unused, so nobody gets a spurious new version |
+| A run paused for a browser tool resumes on any instance from `runs.state` | The passages and their numbers are saved in that state, or the numbers would change halfway through an answer |
+| `messages.content` is JSON | Citations are stored there without a schema change |
+
+### Reuse, change, build
+
+| Area | Decision |
+|---|---|
+| `createEmbedder`, `openCredential`, context caches, `lazyMeter`, run events and resume | Reuse as they are |
+| `packages/knowledge` | Add `search.ts` under its own entry point, `@aivoy/knowledge/search`, so the runtime does not load pg-boss or the parsers |
+| `runAgent` (core) | Change: accepts passages, and built-in tools that run in process next to webhook tools. Without knowledge its behavior and its prompt stay byte for byte the same |
+| `@aivoy/protocol` (public contract) | Extend: `citation` event, optional `citations` on text parts. Nothing is renamed or removed |
+| `AssistantSnapshot` | Extend: optional `knowledge` |
+| v1 API | Leave. v1 answers use knowledge and carry clean text, without sources |
+
+### Search
+
+1. One embedding call per distinct embedding model among the assistant's collections (at most 5 collections). On a follow-up it covers two texts: the latest message, and the previous one with it.
+2. Vector and full-text searches each return their best 30 chunks for each text, always filtered by `organization_id` as well as the collection.
+3. Reciprocal rank fusion merges the lists. It uses ranks, so collections with different embedding models can be mixed.
+4. A chunk needs a keyword match or enough vector similarity to count. If none does, the model is told that nothing relevant was found.
+5. The best 8 chunks go to the model, at most 4,000 tokens together.
+
+- **Threshold:** similarity scales differ between embedding models, so the limit is set per model. M5b ships a low one, which only removes clear misses, and the prompt tells the model to say so when the passages do not answer the question. M5c's labelled set is what can tune it.
+- **Exact or index:** pgvector filters after its index scan, so a small collection in a large table can come back short. Small collections use an exact scan, larger ones `hnsw.iterative_scan`. The boundary comes from a measurement at 1k, 10k, 50k and 200k chunks, recorded here.
+
+### Prompt and citations
+
+- Passages go into the visitor's latest message, before the question, numbered and wrapped as untrusted reference text. This differs from v2.md section 9.2, for the caching reason above, and because text from a crawled page should not have the authority of the system prompt. Text that imitates the wrapper is escaped.
+- Passages are not stored in the history. Later turns see the answer, not the old passages.
+- The model cites with `[[1]]`. Single brackets are too common in ordinary text and code.
+- The server removes the markers while streaming, holding back a possible partial marker. For each valid number it emits a `citation` event at that position. It drops numbers that match no passage.
+- A citation holds its number, title, heading path, URL (`http` and `https` only) and its character offset in the text part. The widget shows a small number in the text and a source list under the answer.
+
+### The two modes
+
+- **Automatic (default):** searches before the first model call of a turn, not after each tool call.
+- **Tool:** the model gets `search_knowledge`, which runs in process. Passage numbers continue across searches in one turn, and old results are cut from later turns. The name is reserved: creating a customer tool with that name is refused, and a browser tool with it is ignored.
+
+### Failure and limits
+
+- A query embedding gets 2 seconds and no retries. If it fails, search continues with keywords only. If search itself fails, the assistant answers without passages and is told that the knowledge base is unavailable, so it does not guess.
+- Both cases are counted and raise an alert, because the answers look normal from outside.
+- Automatic mode adds up to 4,000 input tokens to a turn. They count toward the key's token limits.
+
+### Deleting collections
+
+Deleting a collection is refused while the draft or a live version uses it. Rolling back to or promoting a version whose collection is gone is refused too, as it already is for a deleted credential.
+
+### Schema (migration 0009)
+
+One nullable column, `assistants.knowledge jsonb` (`{ collectionIds, mode }`), for the draft.
+
+- **Retention:** same as the assistant row. **Lock:** adding a nullable column without a default rewrites nothing.
+- **Rollback:** drop the column. Published versions keep their own copy in the snapshot.
+
+### Monitoring
+
+New metrics: searches by outcome (`ok`, `nothing_found`, `keywords_only`, `failed`), search duration split into embedding and database time, citations by validity. New alerts with `promtool` tests: searches falling back to keywords, searches failing, search slow. First-token time stays one number, and the search time next to it says how much of it is knowledge.
+
+### Tasks
+
+1. Search. Done when hybrid search finds what each half misses, a cross-tenant test returns nothing, and the exact or index boundary is measured.
+2. Snapshot, migration 0009, console settings on the Assistant page, delete and rollback guards. Done when a published version pins its collections and versions from before M5 still load.
+3. Agent: passages, both modes, citation filter, resume. Done when a marker split across any two stream chunks never reaches a client, and an assistant without knowledge sends the same request as before.
+4. Protocol, API, widget. Done when a cited answer looks the same live and after a reload, and M3c's widget code still reads both.
+5. Alerts, docs, and a browser run: upload, ask, get a cited answer.
+
+### Measured: exact scan or index
+
+pgvector 0.8 in a local container, 60,000 synthetic 1536-dimension vectors in one table, top 30 of one collection, 30 queries, index settings `hnsw.ef_search = 100` and `iterative_scan = relaxed_order`. Medians, p95 in brackets.
+
+| Passages in the collection | Exact scan | Index | Index finds of the true top 30 | Index without iterative scan |
+|---|---|---|---|---|
+| 1,000 | 6 ms (15) | 72 ms (198) | 98 % | came back short in 30 of 30 queries |
+| 10,000 | 37 ms (95) | 18 ms (28) | 95 % | short in 30 of 30 |
+| 49,000 | 292 ms (571) | 10 ms (22) | 90 % | never short |
+
+So collections up to **10,000 passages** use the exact scan. 200,000 was not measured: loading and indexing it takes far longer, and the exact scan grows in proportion. Synthetic vectors say little about recall on real text; M5c measures that.
+
+Keyword search over the 49,000 passages took 24 ms for rare words and 267 ms when 41,000 passages matched. It grows with the number of matches, and a statement stops after 3 s.
+
+These are times for one ranking. A follow-up in automatic mode ranks two texts one after the other, so its database time is about twice as long. That total was not measured at these sizes.
+
+### As built
+
+| Plan | Built | Why |
+|---|---|---|
+| Vector and full-text queries in parallel | One after the other, in one transaction | A search holds one database connection instead of two. The slower of the two decides the time either way |
+| A keyword match makes a passage relevant | At least half of the question's words must match | One common word matches almost anything, so "nothing found" would never happen |
+| One search for the latest two messages | Two rankings each: the latest message alone, and both together. One embedding call covers both | In the browser run, the old topic crowded out a new one. The new question now keeps its own passages |
+| The model's passage numbers reach the visitor | Visitors see their own numbers, from 1, in the order sources are first cited | An answer that starts with source 6 looks broken |
+| | A quarter of the model's context window is the limit when that is less than 4,000 tokens | Small models would otherwise overflow |
+| Tool results go to the model as JSON | Text results go as text | As JSON, every line break and quote in a passage arrived escaped |
+
+### Decisions (agreed with the repo owner)
+
+| Question | Decision |
+|---|---|
+| Contract and schema | **Agreed:** the `citation` event, `citations` on text parts, `knowledge` in the snapshot, `assistants.knowledge` |
+| What to search for on a follow-up such as "how much is it?" | **The latest message with the visitor's previous one.** No extra model call. Rewriting the question with a model is reconsidered with M5c's numbers |
+| What visitors see of a source | **Title and heading, with a link for web pages.** Uploaded files show their title but cannot be downloaded |
+| When search fails | **Answer anyway,** with keywords only or without passages, and alert |
 
 ## M5c: quality (outline)
 

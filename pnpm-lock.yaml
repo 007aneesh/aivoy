@@ -163,6 +163,9 @@ importers:
       '@aivoy/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@aivoy/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
       '@aivoy/llm':
         specifier: workspace:*
         version: link:../../packages/llm

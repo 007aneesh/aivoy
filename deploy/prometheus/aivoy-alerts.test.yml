@@ -332,7 +332,7 @@ tests:
           - exp_labels: { severity: critical, provider: openai }
             exp_annotations:
               summary: "openai refused a credential used for embeddings"
-              description: "An API key was revoked, expired or ran out of credit. Documents using it fail until it is fixed; then press Try again on them under Knowledge."
+              description: "An API key was revoked, expired or ran out of credit. Documents using it fail until it is fixed; then press Try again on them under Knowledge. Until then answers use keyword search only."
 
   - name: without the zero the same refusal would go unnoticed
     interval: 1m
@@ -502,3 +502,68 @@ tests:
         values: '0x4 3x40'
     alert_rule_test:
       - { eval_time: 25m, alertname: AivoyRunsStuckInFlight, exp_alerts: [] }
+
+  - name: searches fail right after a start
+    interval: 1m
+    input_series:
+      - series: 'aivoy_knowledge_searches_total{outcome="failed"}'
+        values: '0 0 4x20'
+      - series: 'aivoy_knowledge_searches_total{outcome="ok"}'
+        values: '0+5x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AivoyKnowledgeSearchFailing
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Knowledge searches are failing"
+              description: "Assistants answer without their documents. Look for knowledge.search_failed in the runtime logs and check the database; very large collections can hit the 3 s query limit."
+
+  - name: a quarter of searches run without the embedding model
+    interval: 1m
+    input_series:
+      - series: 'aivoy_knowledge_searches_total{outcome="keywords_only"}'
+        values: '0+1x20'
+      - series: 'aivoy_knowledge_searches_total{outcome="ok"}'
+        values: '0+3x20'
+      - series: 'aivoy_knowledge_searches_total{outcome="failed"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AivoyKnowledgeKeywordsOnly
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "25% of knowledge searches run without the embedding model"
+              description: "Search falls back to keywords and misses passages worded differently. Look for knowledge.search_degraded in the runtime logs and check the embedding provider's status, key and speed (limit 2 s)."
+      - { eval_time: 15m, alertname: AivoyKnowledgeSearchFailing, exp_alerts: [] }
+
+  - name: one slow embedding call among many searches
+    interval: 1m
+    input_series:
+      - series: 'aivoy_knowledge_searches_total{outcome="keywords_only"}'
+        values: '0x5 1x15'
+      - series: 'aivoy_knowledge_searches_total{outcome="ok"}'
+        values: '0+3x20'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: AivoyKnowledgeKeywordsOnly, exp_alerts: [] }
+
+  - name: search queries are slow
+    interval: 1m
+    input_series:
+      - series: 'aivoy_knowledge_search_ms_bucket{stage="database", le="1000"}'
+        values: '0x40'
+      - series: 'aivoy_knowledge_search_ms_bucket{stage="database", le="2000"}'
+        values: '0+10x40'
+      - series: 'aivoy_knowledge_search_ms_bucket{stage="database", le="+Inf"}'
+        values: '0+10x40'
+      - series: 'aivoy_knowledge_search_ms_bucket{stage="embedding", le="+Inf"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AivoyKnowledgeSearchSlow
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Knowledge search queries take 1.95k ms at p95"
+              description: "Every automatic answer waits for them. Check database load, and that the vector index fits in memory."

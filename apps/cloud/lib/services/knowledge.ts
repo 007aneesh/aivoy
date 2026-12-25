@@ -4,9 +4,9 @@ import { checkUrl, CrawlConfig, MAX_BLOB_BYTES, MIME, mimeForFile, saveDocument,
 import { canEmbed, ModelError, type EmbeddingPort } from '@aivoy/llm';
 import { openCredential } from '@aivoy/runtime-core';
 import type { KeyProvider } from '@aivoy/secrets';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
-import { can, ServiceError, type DbOrTx, type ServiceActor } from './types';
+import { can, ServiceError, type DbOrTx, type ServiceActor, type Tx } from './types';
 
 export interface CreateCollectionDeps {
   db: Db;
@@ -128,9 +128,44 @@ export async function getCollection(db: DbOrTx, actor: ServiceActor, id: string)
   return { collection, sources, documents, counts: counts! };
 }
 
+/**
+ * True when every collection exists in the organization. Locks them until the
+ * transaction ends, so none can be deleted while a draft or a release starts
+ * to use it.
+ */
+export async function lockCollections(tx: Tx, organizationId: string, ids: string[]): Promise<boolean> {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length) return true;
+  const rows = await tx
+    .select({ id: schema.kbCollections.id })
+    .from(schema.kbCollections)
+    .where(and(eq(schema.kbCollections.organizationId, organizationId), inArray(schema.kbCollections.id, wanted)))
+    .for('share');
+  return rows.length === wanted.length;
+}
+
+/** Where a collection is in use: the draft, or environments whose live version searches it. */
+async function usedBy(tx: Tx, organizationId: string, id: string): Promise<string[]> {
+  const uses = (column: unknown) => sql`${column} @> ${JSON.stringify([id])}::jsonb`;
+  const [draft] = await tx
+    .select({ id: schema.assistants.id })
+    .from(schema.assistants)
+    .where(and(eq(schema.assistants.organizationId, organizationId), uses(sql`${schema.assistants.knowledge} -> 'collectionIds'`)));
+  const live = await tx
+    .select({ name: schema.environments.name })
+    .from(schema.environments)
+    .innerJoin(schema.assistantVersions, eq(schema.assistantVersions.id, schema.environments.activeVersionId))
+    .where(and(eq(schema.environments.organizationId, organizationId), uses(sql`${schema.assistantVersions.snapshot} #> '{knowledge,collectionIds}'`)))
+    .orderBy(asc(schema.environments.name));
+  return [...(draft ? ['the assistant draft'] : []), ...live.map((e) => `the version live in ${e.name}`)];
+}
+
 export async function deleteCollection(db: Db, actor: ServiceActor, id: string): Promise<void> {
   can(actor, 'knowledge.edit');
   await db.transaction(async (tx) => {
+    await tx.select({ id: schema.kbCollections.id }).from(schema.kbCollections).where(byId(actor, id)).for('update');
+    const uses = await usedBy(tx, actor.organizationId, id);
+    if (uses.length) throw new ServiceError(`This collection is used by ${uses.join(' and ')}. Remove it on the Assistant page and publish first.`, 409);
     const [row] = await tx.delete(schema.kbCollections).where(byId(actor, id)).returning({ name: schema.kbCollections.name });
     if (!row) throw new ServiceError('Collection not found.', 404);
     await recordAudit(tx, actor, { action: 'knowledge.collection_deleted', targetType: 'kb_collection', targetId: id, metadata: { name: row.name } });

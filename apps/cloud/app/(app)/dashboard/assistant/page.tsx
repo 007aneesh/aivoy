@@ -3,7 +3,7 @@ import { ReadOnly, ReleaseBanner } from '@/components/ReleaseBanner';
 import { PageHeader, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
-import { getDraft, listCredentials, releaseStatus } from '@/lib/services';
+import { getDraft, listCollections, listCredentials, releaseStatus } from '@/lib/services';
 import { AssistantForm } from './AssistantForm';
 
 export const dynamic = 'force-dynamic';
@@ -11,10 +11,11 @@ export const dynamic = 'force-dynamic';
 export default async function AssistantPage() {
   const { actor } = await requireSession();
   const { db } = getContainer();
-  const [assistant, credentials, status] = await Promise.all([
+  const [assistant, credentials, status, collections] = await Promise.all([
     getDraft(db, actor.organizationId),
     listCredentials(db, actor),
     releaseStatus(db, actor),
+    listCollections(db, actor),
   ]);
   const providers = credentials
     .map((c) => ({ id: c.id, label: c.label, provider: c.provider, model: c.model }))
@@ -42,10 +43,12 @@ export default async function AssistantPage() {
                   providerCredentialId: assistant.providerCredentialId,
                   avatarUrl: assistant.avatarUrl,
                   theme: assistant.theme as Record<string, unknown> | null,
+                  knowledge: assistant.knowledge,
                 }
               : null
           }
           providers={providers}
+          collections={collections.map(({ id, name, documents }) => ({ id, name, documents }))}
         />
         </ReadOnly>
       </Section>

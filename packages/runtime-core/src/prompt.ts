@@ -1,5 +1,6 @@
-import type { AssistantSnapshot } from '@aivoy/core';
+import { SEARCH_TOOL_NAME, type AssistantSnapshot } from '@aivoy/core';
 import type { ModelInfo, ModelMessage } from '@aivoy/llm';
+import { knowledgeInstructions } from './knowledge';
 import type { StoredMessage } from './store';
 
 /**
@@ -13,8 +14,9 @@ const PLATFORM = [
 ].join(' ');
 
 /** Static sections first (v2.md §9.2), so providers can cache the prompt prefix. */
-export function buildSystemPrompt(persona: AssistantSnapshot['persona']): string {
+export function buildSystemPrompt(persona: AssistantSnapshot['persona'], knowledge?: AssistantSnapshot['knowledge']): string {
   const lines = [`You are ${persona.name}. ${PLATFORM}`];
+  if (knowledge) lines.push('', knowledgeInstructions(knowledge.mode));
   if (persona.instructions) lines.push('', '--- Additional instructions ---', persona.instructions);
   return lines.join('\n');
 }
@@ -45,11 +47,14 @@ export function summarizeForModel(result: unknown): unknown {
 }
 
 export function toModelMessages(history: StoredMessage[]): ModelMessage[] {
-  return history.map((m): ModelMessage => {
+  const turn = history.map((m) => m.role).lastIndexOf('user');
+  return history.map((m, i): ModelMessage => {
     if (m.role !== 'tool') {
-      const { renderAs: _r, ...rest } = m as StoredMessage & { renderAs?: unknown };
+      const { renderAs: _r, citations: _c, ...rest } = m;
       return rest as ModelMessage;
     }
+    // Passages of earlier turns: their numbers mean nothing now, and the answers they led to are here.
+    if (m.name === SEARCH_TOOL_NAME && i < turn) return { role: 'tool', callId: m.callId, name: m.name, output: '(passages from an earlier turn)', isError: m.isError };
     const output = m.renderAs && !m.isError ? summarizeForModel(m.output) : m.output;
     return { role: 'tool', callId: m.callId, name: m.name, output, isError: m.isError };
   });

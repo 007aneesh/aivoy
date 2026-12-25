@@ -49,6 +49,22 @@ describe('V2Engine', () => {
     expect(store.getState().messages[1]!.toolCalls).toEqual([{ id: 't1', name: 'search', args: undefined, status: 'done' }]);
   });
 
+  it('puts citations where they arrive, in one text part, and restores them the same', async () => {
+    const { server, storage, store, engine } = setup();
+    const source = { number: 1, title: 'Pricing', headingPath: ['Plans'], url: 'https://e.com/p' };
+    server.turns.push({ events: [delta('Pro is $20'), { type: 'citation', ...source }, delta(' a month.'), done()] });
+    await engine.send('price?');
+    const part = { kind: 'text', text: 'Pro is $20 a month.', citations: [{ ...source, offset: 10 }] };
+    expect(store.getState().messages[1]!.parts).toEqual([part]);
+
+    [...server.conversations.values()][0]!.messages[1]!.parts = [{ type: 'text', text: part.text, citations: part.citations }, { type: 'from-the-future', x: 1 }];
+    const again = setup([], { server, storage });
+    await again.engine.hydrate();
+    expect(again.store.getState().messages[1]!.parts).toEqual([part]);
+    // A part this version does not know is skipped, not shown as a broken tool.
+    expect(again.store.getState().messages[1]!.toolCalls).toBeUndefined();
+  });
+
   it('runs a browser tool the model asks for and posts its result', async () => {
     const getLocation: Tool = { name: 'getLocation', description: 'Where the visitor is', parameters: { type: 'object', properties: {} }, run: async (_args, ctx) => ({ city: 'Goa', page: ctx.context.page }) };
     const { server, store, engine, events, texts } = setup([getLocation]);

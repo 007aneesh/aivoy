@@ -103,12 +103,17 @@ export function createEmbedder(options: EmbedderOptions = {}): EmbeddingPort {
     return { vectors: result.embeddings, tokens: result.usage?.tokens ?? null };
   }
 
+  /** Models that answered only without the `dimensions` parameter, so later calls skip the refused attempt. */
+  const fixedSize = new Set<string>();
+
   async function batch(req: EmbedRequest, texts: string[]): Promise<EmbedResult> {
-    let sendDimensions = true;
+    const modelKey = `${req.model.provider}\n${req.model.baseUrl}\n${req.model.model}`;
+    let sendDimensions = !fixedSize.has(modelKey);
     for (let n = 0; ; n++) {
       try {
         const result = await once(req, texts, sendDimensions);
         calls.add(1, { provider: req.model.provider, outcome: 'ok' });
+        if (!sendDimensions) fixedSize.add(modelKey);
         return result;
       } catch (e) {
         const error = req.signal?.aborted ? new ModelError('cancelled', 'cancelled by caller', { provider: req.model.provider }) : classifyError(e, req.model.provider);

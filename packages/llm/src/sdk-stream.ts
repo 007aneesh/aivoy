@@ -14,10 +14,11 @@ function toSdkMessages(messages: ModelMessage[]): SdkMessage[] {
       for (const c of m.toolCalls ?? []) parts.push({ type: 'tool-call', toolCallId: c.id, toolName: c.name, input: c.args });
       return { role: 'assistant', content: parts };
     }
+    // Text goes as text: as JSON, every line break and quote in it would be escaped.
     const value = m.output === undefined ? null : (JSON.parse(JSON.stringify(m.output)) as never);
     return {
       role: 'tool',
-      content: [{ type: 'tool-result', toolCallId: m.callId, toolName: m.name, output: m.isError ? { type: 'error-json', value } : { type: 'json', value } }],
+      content: [{ type: 'tool-result', toolCallId: m.callId, toolName: m.name, output: m.isError ? { type: 'error-json', value } : typeof value === 'string' ? { type: 'text', value } : { type: 'json', value } }],
     };
   });
 }
