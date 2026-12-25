@@ -172,6 +172,9 @@ importers:
       '@aivoy/llm':
         specifier: workspace:*
         version: link:../../packages/llm
+      '@aivoy/net':
+        specifier: workspace:*
+        version: link:../../packages/net
       '@aivoy/observability':
         specifier: workspace:*
         version: link:../../packages/observability

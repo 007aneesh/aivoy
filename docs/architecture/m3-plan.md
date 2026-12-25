@@ -172,7 +172,7 @@ Token buckets: capacity is the per-minute limit, refilled evenly. Redis runs one
 | Organization | concurrent runs | 100 (`AIVOY_LIMIT_ORG_CONCURRENT_RUNS`) | organization |
 | Key, organization | monthly messages, daily tokens | unlimited | key (existing columns), organization |
 
-The client IP is the socket address, or the `X-Forwarded-For` entry `AIVOY_TRUST_PROXY` hops from the right. A rejection returns 429 `rate_limited` with `Retry-After` and is counted in `aivoy.ratelimit.rejected{scope}`. v1 requests get the IP, key and organization limits.
+The client IP is the socket address, or the `X-Forwarded-For` entry `AIVOY_TRUST_PROXY` hops from the right. *(Added after M5b: most requests come through the console, so the console sends the visitor's address in `X-Aivoy-Client-Address`, signed with a key derived from the master key. A valid one wins. No single hop count is right for both routes, measured on Render: 3 straight to the runtime, 6 through the console.)* A rejection returns 429 `rate_limited` with `Retry-After` and is counted in `aivoy.ratelimit.rejected{scope}`. v1 requests get the IP, key and organization limits.
 
 ### Caches
 

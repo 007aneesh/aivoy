@@ -56,7 +56,8 @@ export function envToRaw(env: Env): Record<string, unknown> {
       drainTimeoutMs: v('AIVOY_RUNTIME_DRAIN_MS'),
       maxRunMs: v('AIVOY_RUN_MAX_MS'),
       sessionMaxHours: v('AIVOY_SESSION_MAX_HOURS'),
-      trustProxy: v('AIVOY_TRUST_PROXY'),
+      // Vercel replaces X-Forwarded-For with the visitor's address, so exactly one entry can be trusted.
+      trustProxy: v('AIVOY_TRUST_PROXY') ?? (v('VERCEL') ? '1' : undefined),
       webhookAllowPrivate: v('AIVOY_WEBHOOK_ALLOW_PRIVATE'),
       limits: {
         ipPerMinute: v('AIVOY_LIMIT_IP_PER_MIN'),

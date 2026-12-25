@@ -32,10 +32,10 @@ projects:
                 value: '3040'
               - key: AIVOY_RUNTIME_PORT
                 value: '3040'
-              # Render appends 3 addresses to X-Forwarded-For. Widgets come through
-              # the console, also on Render, so 6. See DEPLOY.md, "Client addresses".
+              # Render's proxies append 3 addresses to X-Forwarded-For.
+              # See DEPLOY.md, "Client addresses".
               - key: AIVOY_TRUST_PROXY
-                value: '6'
+                value: '3'
 
           - type: web
             name: aivoy-staging-console
@@ -56,6 +56,8 @@ projects:
                 sync: false
               - key: PORT
                 value: '3030'
+              - key: AIVOY_TRUST_PROXY
+                value: '3'
               - key: NEXT_PUBLIC_APP_URL
                 fromService: { type: web, name: aivoy-staging-console, envVarKey: RENDER_EXTERNAL_URL }
               - key: AIVOY_RUNTIME_URL
