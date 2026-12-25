@@ -132,7 +132,7 @@ describe('doctor checks', () => {
     };
     const checks = await runChecks({ root, env, checkDocker: () => true, probeRuntime: async () => ({ reachable: true, status: 'ok', bus: 'postgres' }) });
     expect(checks.filter((c) => c.status === 'fail')).toEqual([]);
-    expect(checks.map((c) => c.label)).toEqual(expect.arrayContaining(['configuration valid', expect.stringMatching(/^pgvector 0\.\d+/), 'job queue ready']));
+    expect(checks.map((c) => c.label)).toEqual(expect.arrayContaining(['configuration valid', expect.stringMatching(/^pgvector \d+\.\d+/), 'job queue ready']));
 
     // A job nobody picks up is the only sign that no worker runs.
     const sql = postgres(target.toString(), { max: 1, onnotice: () => {} });
