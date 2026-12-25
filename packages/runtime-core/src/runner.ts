@@ -4,9 +4,8 @@ import type { Logger } from '@aivoy/observability';
 import type { ErrorCode, RunEvent, RunStopReason } from '@aivoy/protocol';
 import { metrics } from '@opentelemetry/api';
 import { runAgent, type AgentDeps, type AgentResult, type ToolOutcome } from './agent';
-import type { EventBus } from './bus';
+import type { EventBus } from '@aivoy/bus';
 import { RuntimeError, type ChatContext, type ServerTool } from './context';
-import { checkTokenDailyBudget, checkTokenRateLimit } from './limits';
 import { buildSystemPrompt, historyBudget, toModelMessages, windowHistory } from './prompt';
 import { ActiveRunConflict, RunStore, type RunState, type StoredMessage } from './store';
 import { invokeWebhook } from './webhook';
@@ -171,29 +170,6 @@ export class RunManager {
    * Monthly message cap and daily token budget of the key (v1 semantics).
    * Returns the v1 rate limit headers, and the error to send when over.
    */
-  async checkLimits(ctx: ChatContext): Promise<{ headers: Record<string, string>; error: (RuntimeError & { retryAfterSec: number }) | null }> {
-    const { key, organization } = ctx;
-    const [monthly, daily] = await Promise.all([
-      checkTokenRateLimit(this.opts.db, key.id, organization.id, key.monthlyMessageCap),
-      checkTokenDailyBudget(this.opts.db, key.id, organization.id, key.dailyTokenCap),
-    ]);
-    const headers = {
-      'X-RateLimit-Limit': key.monthlyMessageCap?.toString() ?? 'unlimited',
-      'X-RateLimit-Remaining': key.monthlyMessageCap == null ? 'unlimited' : Math.max(0, monthly.remaining).toString(),
-      'X-RateLimit-Reset': monthly.resetAt.toString(),
-    };
-    const nowSec = Math.floor(this.now() / 1000);
-    const over = (code: ErrorCode, message: string, resetAt: number) =>
-      Object.assign(new RuntimeError(code, message, 429), { retryAfterSec: Math.max(1, resetAt - nowSec) });
-    if (daily.exceeded) {
-      return { headers, error: over('budget_exceeded', `Daily token budget of ${daily.cap} reached. Resets ${new Date(daily.resetAt * 1000).toISOString()}.`, daily.resetAt) };
-    }
-    if (monthly.exceeded) {
-      return { headers, error: over('rate_limited', `Monthly message cap of ${monthly.cap} reached. Resets ${new Date(monthly.resetAt * 1000).toISOString()}.`, monthly.resetAt) };
-    }
-    return { headers, error: null };
-  }
-
   /** Appends the user's message to a v2 conversation and starts its run. */
   async startTurn(ctx: ChatContext, conversationId: string, text: string, clientTools: ToolSpec[]): Promise<{ runId: string }> {
     this.assertAccepting();
@@ -460,7 +436,7 @@ async function defaultInvoke(ctx: ChatContext, tool: ServerTool, args: Record<st
     tool,
     args,
     // Webhook payload field names are a public contract; the values are v2 ids.
-    { tenantId: ctx.organization.id, tokenId: ctx.key.id, signingSecret: ctx.organization.webhookSigningSecret, requestId: runId },
+    { tenantId: ctx.organization.id, tokenId: ctx.key.id, signingSecret: ctx.organization.webhookSigningSecret, requestId: runId, user: ctx.user ?? null },
     signal,
   );
   return { ok: out.ok, result: out.result };

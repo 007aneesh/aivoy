@@ -8,7 +8,7 @@ import type { ModelEvent } from '@aivoy/llm';
 import type { RunEvent } from '@aivoy/protocol';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MemoryBus, PostgresBus, type EventBus } from './bus';
+import { MemoryBus, PostgresBus, type EventBus } from '@aivoy/bus';
 import type { ChatContext } from './context';
 import { RuntimeError } from './context';
 import { followRun } from './follow';
@@ -218,8 +218,9 @@ describe.skipIf(!TEST_DATABASE_URL)('RunManager', () => {
     const ctx = await seedContext(database);
     const { m } = manager([], { maxWallMs: 1_000, staleGraceMs: 1_000 });
     const lost = await m.store.createRun({ organizationId: ctx.organization.id, environmentId: ctx.environment.id, conversationId: null, keyId: ctx.key.id, versionId: ctx.release.versionId, source: 'v2' });
-    await m.store.appendSteps(lost.id, [{ seq: 1, event: { type: 'run.started', runId: lost.id, conversationId: null } }]);
+    // Backdate before writing steps: a run's created_at is its steps' partition key and never changes after.
     await database.db.update(schema.runs).set({ createdAt: sql`now() - interval '1 hour'` }).where(eq(schema.runs.id, lost.id));
+    await m.store.appendSteps(lost.id, [{ seq: 1, event: { type: 'run.started', runId: lost.id, conversationId: null } }]);
 
     const follower = collect(followRun(m.store, bus, lost.id, 1, { pollMs: 50 }));
     expect(await m.sweepStale()).toBeGreaterThanOrEqual(1);
@@ -237,18 +238,5 @@ describe.skipIf(!TEST_DATABASE_URL)('RunManager', () => {
     expect(types(events)).toEqual(['run.started', 'client_tool.requested', 'run.completed']);
     expect(model.requests[0]!.messages).toEqual([{ role: 'user', text: 'Where am I?' }]);
     expect(await m.store.getRun(runId)).toMatchObject({ status: 'completed', stopReason: 'awaiting_client_tool', source: 'v1', conversationId: null, state: null });
-  });
-
-  it('reports the monthly cap with v1 headers', async () => {
-    const ctx = await seedContext(database, { monthlyMessageCap: 1 });
-    const { m } = manager([reply('ok')]);
-    expect((await m.checkLimits(ctx)).error).toBeNull();
-    const convo = await conversation(m, ctx);
-    const { runId } = await m.startTurn(ctx, convo.id, 'hi', []);
-    await collect(followRun(m.store, bus, runId, 0));
-    const after = await m.checkLimits(ctx);
-    expect(after.headers['X-RateLimit-Remaining']).toBe('0');
-    expect(after.error).toMatchObject({ code: 'rate_limited', status: 429 });
-    expect(after.error!.retryAfterSec).toBeGreaterThan(0);
   });
 });

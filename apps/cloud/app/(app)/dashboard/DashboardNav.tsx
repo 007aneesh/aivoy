@@ -12,6 +12,7 @@ const ALL_ITEMS: Item[] = [
   { href: '/dashboard/providers',  label: 'Providers' },
   { href: '/dashboard/releases',   label: 'Releases',    section: 'SHIP' },
   { href: '/dashboard/tokens',     label: 'Keys' },
+  { href: '/dashboard/limits',     label: 'Limits' },
   { href: '/dashboard/playground', label: 'Playground' },
   { href: '/dashboard/members',    label: 'Members',     section: 'ORGANIZATION' },
   { href: '/dashboard/usage',      label: 'Usage',       needs: 'usage' },

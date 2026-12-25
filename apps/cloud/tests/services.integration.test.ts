@@ -4,7 +4,7 @@
 import { ForbiddenError, type Role } from '@aivoy/core';
 import { schema, type Database } from '@aivoy/db';
 import { activeSnapshot, openCredential } from '@aivoy/runtime-core';
-import { LocalKeyProvider } from '@aivoy/secrets';
+import { decryptSecret, identityKeyAad, LocalKeyProvider } from '@aivoy/secrets';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as svc from '@/lib/services';
@@ -108,6 +108,9 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       await svc.createTool(db, as('eddie', 'editor'), { name: 'lookup', description: 'Lookup', webhookUrl: 'https://hooks/l', inputSchema: { type: 'object' }, renderAs: null, enabled: true });
       const v1 = await svc.publish(db, as('eddie', 'editor'), 'development', 'first');
       expect(v1.version).toBe(1);
+      // The environment id is what the console invalidates in every runtime's release cache.
+      const envs = await svc.listEnvironments(db, orgId);
+      expect(v1.environmentId).toBe(envs.find((e) => e.slug === 'development')!.id);
       const status = await svc.releaseStatus(db, as('vic', 'viewer'));
       expect(status.environments.map((e) => [e.slug, e.version, e.unpublishedChanges])).toEqual([
         ['development', 1, false],
@@ -294,6 +297,61 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
         ['release.promote', 2],
         ['release.rollback', 1],
       ]);
+    });
+  });
+
+  describe('M3b: identity keys and limits', () => {
+    it('creates identity keys sealed to their kid, at most two active per environment', async () => {
+      await expect(svc.createIdentityKey(db, keys, as('eddie', 'editor'), 'production')).rejects.toBeInstanceOf(ForbiddenError);
+      const a = await svc.createIdentityKey(db, keys, as('adam', 'admin'), 'production');
+      const b = await svc.createIdentityKey(db, keys, as('adam', 'admin'), 'production');
+      await expect(svc.createIdentityKey(db, keys, as('adam', 'admin'), 'production')).rejects.toMatchObject({ status: 409 });
+      // The other environment has its own allowance.
+      await svc.createIdentityKey(db, keys, as('adam', 'admin'), 'development');
+
+      const [row] = await db.select().from(schema.identitySigningKeys).where(eq(schema.identitySigningKeys.id, a.id));
+      expect(row!.encryptedSecret).not.toContain(a.secret);
+      expect(await decryptSecret(keys, { ciphertext: row!.encryptedSecret, wrappedKey: row!.wrappedKey, keyProvider: row!.keyProvider, keyId: row!.keyId }, identityKeyAad(orgId, a.kid))).toBe(a.secret);
+
+      const listed = await svc.listIdentityKeys(db, as('vic', 'viewer'));
+      expect(listed).toHaveLength(3);
+      expect(JSON.stringify(listed)).not.toContain(a.secret);
+
+      // Revoking frees a slot, so rotation is create-new then revoke-old.
+      await expect(svc.revokeIdentityKey(db, as('eddie', 'editor'), b.id)).rejects.toBeInstanceOf(ForbiddenError);
+      expect(await svc.revokeIdentityKey(db, as('adam', 'admin'), b.id)).toEqual({ environmentId: a.environmentId });
+      await expect(svc.revokeIdentityKey(db, as('adam', 'admin'), b.id)).rejects.toMatchObject({ status: 404 });
+      await svc.createIdentityKey(db, keys, as('adam', 'admin'), 'production');
+
+      const audit = await db.select({ action: schema.auditEvents.action, metadata: schema.auditEvents.metadata }).from(schema.auditEvents).where(eq(schema.auditEvents.targetType, 'identity_key'));
+      expect(audit.map((r) => r.action)).toEqual(['identity_key.created', 'identity_key.created', 'identity_key.created', 'identity_key.revoked', 'identity_key.created']);
+      expect(JSON.stringify(audit)).not.toContain(a.secret);
+    });
+
+    it('creates keys with limit overrides and edits them', async () => {
+      const { id } = await svc.createKey(db, as('adam', 'admin'), { label: 'Limited', environment: 'production', allowedOrigins: [], monthlyMessageCap: null, messagesPerSession: 30 });
+      let [row] = await db.select().from(schema.publishableKeys).where(eq(schema.publishableKeys.id, id));
+      expect(row).toMatchObject({ allowedOrigins: [], messagesPerSession: 30, sessionsPerMinute: null });
+      await expect(svc.updateKeyLimits(db, as('eddie', 'editor'), id, { sessionsPerMinute: 5, messagesPerMinute: null, messagesPerSession: null, monthlyMessageCap: null })).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(svc.updateKeyLimits(db, as('adam', 'admin'), id, { sessionsPerMinute: 0, messagesPerMinute: null, messagesPerSession: null, monthlyMessageCap: null })).rejects.toMatchObject({ status: 400 });
+      await svc.updateKeyLimits(db, as('adam', 'admin'), id, { sessionsPerMinute: 5, messagesPerMinute: 50, messagesPerSession: null, monthlyMessageCap: 1000 });
+      [row] = await db.select().from(schema.publishableKeys).where(eq(schema.publishableKeys.id, id));
+      expect(row).toMatchObject({ sessionsPerMinute: 5, messagesPerMinute: 50, messagesPerSession: null, monthlyMessageCap: 1000 });
+      await expect(svc.updateKeyLimits(db, as('adam', 'admin'), crypto.randomUUID(), { sessionsPerMinute: 5, messagesPerMinute: null, messagesPerSession: null, monthlyMessageCap: null })).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('saves organization limits for owners and admins, and clears them back to defaults', async () => {
+      const none = { messagesPerMinute: null, concurrentRuns: null, monthlyMessageCap: null, dailyTokenBudget: null };
+      expect(await svc.getOrganizationLimits(db, as('vic', 'viewer'))).toEqual(none);
+      await expect(svc.setOrganizationLimits(db, as('eddie', 'editor'), { ...none, concurrentRuns: 3 })).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(svc.setOrganizationLimits(db, as('adam', 'admin'), { ...none, concurrentRuns: -1 })).rejects.toMatchObject({ status: 400 });
+      await svc.setOrganizationLimits(db, as('adam', 'admin'), { ...none, concurrentRuns: 3, monthlyMessageCap: 9000 });
+      await svc.setOrganizationLimits(db, as('olive', 'owner'), { ...none, concurrentRuns: 4, monthlyMessageCap: 9000 });
+      expect(await svc.getOrganizationLimits(db, as('vic', 'viewer'))).toEqual({ ...none, concurrentRuns: 4, monthlyMessageCap: 9000 });
+      await svc.setOrganizationLimits(db, as('olive', 'owner'), none);
+      expect(await db.select().from(schema.organizationLimits).where(eq(schema.organizationLimits.organizationId, orgId))).toEqual([]);
+      const audit = await db.select({ action: schema.auditEvents.action }).from(schema.auditEvents).where(eq(schema.auditEvents.action, 'limits.updated'));
+      expect(audit).toHaveLength(3);
     });
   });
 });

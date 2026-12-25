@@ -1,6 +1,6 @@
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { LocalKeyProvider, SecretsError, credentialAad, decryptSecret, encryptSecret, needsRewrap, rewrapAll, rewrapSecret, rewrapStatus, type SealedSecret } from './index';
+import { LocalKeyProvider, SecretsError, credentialAad, decryptSecret, generateIdentityKey, identityKeyAad, encryptSecret, needsRewrap, rewrapAll, rewrapSecret, rewrapStatus, type SealedSecret } from './index';
 
 const keyA = Buffer.alloc(32, 1).toString('base64');
 const keyB = Buffer.alloc(32, 2).toString('base64');
@@ -133,5 +133,37 @@ describe('rewrapAll', () => {
     const p = new LocalKeyProvider({ masterKey: keyB });
     const report = await rewrapAll(p, [{ id: 'x', organizationId: 'o', sealed: legacy(sealV1(keyC, 'sk')) }], async () => true);
     expect(report.failed).toEqual([{ id: 'x', organizationId: 'o', error: expect.stringMatching(/No configured master key/) }]);
+  });
+});
+
+describe('identity signing keys', () => {
+  it('rewraps with the identity AAD when a row names it', async () => {
+    const old = new LocalKeyProvider({ masterKey: keyA });
+    const { kid, secret, sealed } = await generateIdentityKey(old, 'org-1');
+    const p = new LocalKeyProvider({ masterKey: keyB, previousMasterKeys: [keyA] });
+    let saved: SealedSecret | null = null;
+    const report = await rewrapAll(p, [{ id: 'i', organizationId: 'org-1', sealed, aad: identityKeyAad('org-1', kid) }], async (_row, next) => {
+      saved = next;
+      return true;
+    });
+    expect(report).toMatchObject({ rewrapped: 1, failed: [] });
+    // Only the data key changes; the ciphertext and its binding to the kid stay.
+    expect(saved!.ciphertext).toBe(sealed.ciphertext);
+    expect(await decryptSecret(p, saved!, identityKeyAad('org-1', kid))).toBe(secret);
+  });
+
+  it('generates distinct keys sealed to their organization and kid', async () => {
+    const p = new LocalKeyProvider({ masterKey: keyA });
+    const a = await generateIdentityKey(p, 'org-1');
+    const b = await generateIdentityKey(p, 'org-1');
+    expect(a.kid).toMatch(/^ik_[\w-]{12}$/);
+    expect(a.secret).toMatch(/^isk_[\w-]{43}$/);
+    expect(a.kid).not.toBe(b.kid);
+    expect(a.secret).not.toBe(b.secret);
+    expect(a.sealed.ciphertext).not.toContain(a.secret);
+    expect(await decryptSecret(p, a.sealed, identityKeyAad('org-1', a.kid))).toBe(a.secret);
+    // Copied to another kid or organization, the row does not decrypt.
+    await expect(decryptSecret(p, a.sealed, identityKeyAad('org-1', b.kid))).rejects.toThrow();
+    await expect(decryptSecret(p, a.sealed, identityKeyAad('org-2', a.kid))).rejects.toThrow();
   });
 });

@@ -1,7 +1,8 @@
 import { schema, type Db, type Run } from '@aivoy/db';
 import type { ModelMessage, ProviderName, ToolCall, ToolSpec } from '@aivoy/llm';
 import type { Message, MessagePart, RunEvent } from '@aivoy/protocol';
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import type { ConversationAccess } from './sessions';
 
 /** A stored turn: a model message plus, for tool results, how the widget renders it. */
 export type StoredMessage = ModelMessage & { renderAs?: string | null };
@@ -31,20 +32,42 @@ export type RunPatch = Partial<Pick<Run, 'status' | 'stopReason' | 'errorCode' |
 
 export const ACTIVE_STATUSES = ['queued', 'running', 'awaiting_client_tool'] as const;
 
+/**
+ * Partition keys (migration 0007). `messages` is partitioned on its
+ * conversation's creation time and `run_steps` on its run's, so every write
+ * derives the key from the parent row, and every read filters on it so
+ * Postgres prunes to one partition at execution time.
+ */
+const conversationCreatedAt = (conversationId: string) => sql<Date>`(select created_at from conversations where id = ${conversationId})`;
+const runCreatedAt = (runId: string) => sql<Date>`(select created_at from runs where id = ${runId})`;
+const inConversation = (conversationId: string) =>
+  and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.conversationCreatedAt, conversationCreatedAt(conversationId)));
+const inRun = (runId: string) => and(eq(schema.runSteps.runId, runId), eq(schema.runSteps.runCreatedAt, runCreatedAt(runId)));
+
 export class RunStore {
   constructor(private readonly db: Db) {}
 
-  async createConversation(input: { organizationId: string; environmentId: string; keyId: string; sessionId: string }) {
+  async createConversation(input: { organizationId: string; environmentId: string; keyId: string; sessionId: string; endUserId?: string | null }) {
     const [row] = await this.db.insert(schema.conversations).values(input).returning();
     return row!;
   }
 
-  /** A conversation of `sessionId`, or null. Sessions only see their own conversations. */
-  async getConversation(id: string, sessionId: string) {
+  /**
+   * A conversation the caller may see, or null: one its session started, or,
+   * for an identified session, any of its end user's conversations.
+   */
+  async getConversation(id: string, access: ConversationAccess) {
     const [row] = await this.db
       .select()
       .from(schema.conversations)
-      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.sessionId, sessionId)))
+      .where(
+        and(
+          eq(schema.conversations.id, id),
+          access.endUserId
+            ? or(eq(schema.conversations.sessionId, access.sessionId), eq(schema.conversations.endUserId, access.endUserId))
+            : eq(schema.conversations.sessionId, access.sessionId),
+        ),
+      )
       .limit(1);
     return row ?? null;
   }
@@ -53,7 +76,7 @@ export class RunStore {
     const rows = await this.db
       .select({ role: schema.messages.role, content: schema.messages.content })
       .from(schema.messages)
-      .where(eq(schema.messages.conversationId, conversationId))
+      .where(inConversation(conversationId))
       .orderBy(asc(schema.messages.seq));
     return rows.map((r) => ({ role: r.role, ...(r.content as object) }) as StoredMessage);
   }
@@ -65,10 +88,10 @@ export class RunStore {
       const [last] = await tx
         .select({ seq: sql<number>`coalesce(max(${schema.messages.seq}), 0)::int` })
         .from(schema.messages)
-        .where(eq(schema.messages.conversationId, conversationId));
+        .where(inConversation(conversationId));
       let seq = last?.seq ?? 0;
       await tx.insert(schema.messages).values(
-        items.map(({ role, ...content }) => ({ conversationId, runId, role, content, seq: ++seq })),
+        items.map(({ role, ...content }) => ({ conversationId, conversationCreatedAt: conversationCreatedAt(conversationId), runId, role, content, seq: ++seq })),
       );
       await tx.update(schema.conversations).set({ lastMessageAt: sql`now()` }).where(eq(schema.conversations.id, conversationId));
     };
@@ -81,7 +104,7 @@ export class RunStore {
     const rows = await this.db
       .select()
       .from(schema.messages)
-      .where(eq(schema.messages.conversationId, conversationId))
+      .where(inConversation(conversationId))
       .orderBy(asc(schema.messages.seq));
     return projectMessages(rows.map((r) => ({ id: r.id, createdAt: r.createdAt, message: { role: r.role, ...(r.content as object) } as StoredMessage })));
   }
@@ -144,14 +167,14 @@ export class RunStore {
 
   async appendSteps(runId: string, steps: { seq: number; event: RunEvent }[]) {
     if (!steps.length) return;
-    await this.db.insert(schema.runSteps).values(steps.map((s) => ({ runId, seq: s.seq, type: s.event.type, payload: s.event })));
+    await this.db.insert(schema.runSteps).values(steps.map((s) => ({ runId, runCreatedAt: runCreatedAt(runId), seq: s.seq, type: s.event.type, payload: s.event })));
   }
 
   async stepsAfter(runId: string, afterSeq: number): Promise<{ seq: number; event: RunEvent }[]> {
     const rows = await this.db
       .select({ seq: schema.runSteps.seq, payload: schema.runSteps.payload })
       .from(schema.runSteps)
-      .where(and(eq(schema.runSteps.runId, runId), gt(schema.runSteps.seq, afterSeq)))
+      .where(and(inRun(runId), gt(schema.runSteps.seq, afterSeq)))
       .orderBy(asc(schema.runSteps.seq));
     return rows.map((r) => ({ seq: r.seq, event: r.payload as RunEvent }));
   }
@@ -160,7 +183,7 @@ export class RunStore {
     const [row] = await this.db
       .select({ seq: sql<number>`coalesce(max(${schema.runSteps.seq}), 0)::int` })
       .from(schema.runSteps)
-      .where(eq(schema.runSteps.runId, runId));
+      .where(inRun(runId));
     return row?.seq ?? 0;
   }
 

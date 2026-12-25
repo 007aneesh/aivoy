@@ -1,7 +1,5 @@
-import type { Db } from '@aivoy/db';
 import type { RunEvent } from '@aivoy/protocol';
-import { followRun, loadChatContext, parseBearer, resolveKey, RuntimeError, type RunManager, type StoredMessage } from '@aivoy/runtime-core';
-import type { KeyProvider } from '@aivoy/secrets';
+import { followRun, parseBearer, RuntimeError, type ContextLoader, type LimitPolicy, type RunManager, type StoredMessage } from '@aivoy/runtime-core';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
@@ -9,9 +7,10 @@ import { corsHeaders, type StreamDeps } from '../http';
 import { publicConfig } from './v2';
 
 export interface V1Deps extends StreamDeps {
-  db: Db;
-  keys: KeyProvider;
+  loader: ContextLoader;
+  limits: LimitPolicy;
   manager: RunManager;
+  ip(c: Context): string | null;
 }
 
 // Request shapes of the v1 widget. Unchanged: existing embeds keep sending them.
@@ -85,9 +84,9 @@ export function v1Routes(deps: V1Deps) {
 
   app.get('/config', async (c) => {
     try {
-      const key = await resolveKey(deps.db, parseBearer(c.req.header('authorization')), c.req.header('origin') ?? null);
+      const key = await deps.loader.byToken(parseBearer(c.req.header('authorization')), c.req.header('origin') ?? null);
       // The credential is not decrypted: this route never calls a model.
-      const ctx = await loadChatContext(deps.db, deps.keys, key, { decrypt: false });
+      const ctx = await deps.loader.chatContext(key, { decrypt: false });
       return c.json(publicConfig(ctx), 200, { ...corsHeaders(c.req.header('origin'), 'GET, OPTIONS'), 'Cache-Control': 'no-cache' });
     } catch (error) {
       return v1Fail(c, error);
@@ -106,9 +105,9 @@ export function v1Routes(deps: V1Deps) {
     let ctx;
     let limitHeaders: Record<string, string>;
     try {
-      const key = await resolveKey(deps.db, parseBearer(c.req.header('authorization')), origin);
-      ctx = await loadChatContext(deps.db, deps.keys, key);
-      const limits = await deps.manager.checkLimits(ctx);
+      const key = await deps.loader.byToken(parseBearer(c.req.header('authorization')), origin);
+      ctx = await deps.loader.chatContext(key);
+      const limits = await deps.limits.checkMessage(key, { ip: deps.ip(c), sessionId: null });
       limitHeaders = limits.headers;
       if (limits.error) return v1Error(c, 429, limits.error.message, { ...limitHeaders, 'Retry-After': String(limits.error.retryAfterSec) });
     } catch (error) {

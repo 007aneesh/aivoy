@@ -11,8 +11,10 @@ import { createDatabase, runMigrations, schema, type Database } from '@aivoy/db'
 import { ModelError, type ModelEvent, type ModelPort } from '@aivoy/llm';
 import { createLogger } from '@aivoy/observability';
 import { parseSse, type RunEvent } from '@aivoy/protocol';
-import { MemoryBus, RunManager } from '@aivoy/runtime-core';
-import { credentialAad, encryptSecret, LocalKeyProvider } from '@aivoy/secrets';
+import { ContextLoader, IdentityVerifier, LimitPolicy, MemoryBus, MemoryRateLimiter, RunManager, SessionStore, type LimitDefaults } from '@aivoy/runtime-core';
+import { credentialAad, encryptSecret, generateIdentityKey, LocalKeyProvider } from '@aivoy/secrets';
+import { signIdentityToken } from '@aivoy/server';
+import { SignJWT } from 'jose';
 import { eq } from 'drizzle-orm';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -40,6 +42,15 @@ const model: ModelPort = {
     for (const e of step) yield e;
   },
 };
+const limitDefaults: LimitDefaults = {
+  ipPerMinute: 1_000,
+  sessionPerMinute: 1_000,
+  messagesPerSession: 200,
+  keySessionsPerMinute: 1_000,
+  keyPerMinute: 1_000,
+  orgPerMinute: 1_000,
+  orgConcurrentRuns: 100,
+};
 const usage: ModelEvent = { type: 'usage', input: 10, output: 5, costMicros: 1 };
 const finish = (reason: 'stop' | 'tool_calls' = 'stop'): ModelEvent => ({ type: 'finish', reason, model: 'gpt-4o-mini', provider: 'openai' });
 const say = (text: string): ModelEvent[] => [{ type: 'text-delta', text }, usage, finish()];
@@ -49,12 +60,17 @@ describe.skipIf(!url)('runtime HTTP', () => {
   let database: Database;
   let app: ReturnType<typeof createApp>;
   let manager: RunManager;
+  let bus: MemoryBus;
   let webhook: Server;
   const hooks: { headers: IncomingMessage['headers']; body: string }[] = [];
   let signingSecret: string;
   let pk: string;
   let unpublishedPk: string;
   let keyId: string;
+  let orgId: string;
+  let devId: string;
+  let identityKid: string;
+  let identitySecret: string;
   let clock = Date.now();
   const sessions = new SessionSigner(masterKey, () => clock);
 
@@ -104,11 +120,30 @@ describe.skipIf(!url)('runtime HTTP', () => {
     unpublishedPk = `pk_test_${randomBytes(8).toString('hex')}`;
     const [key] = await db.insert(schema.publishableKeys).values({ organizationId: org!.id, environmentId: dev!.id, publicToken: pk, allowedOrigins: [ORIGIN], monthlyMessageCap: 50 }).returning();
     keyId = key!.id;
+    orgId = org!.id;
+    devId = dev!.id;
+    const ik = await generateIdentityKey(keys, org!.id);
+    await db.insert(schema.identitySigningKeys).values({ organizationId: org!.id, environmentId: dev!.id, kid: ik.kid, encryptedSecret: ik.sealed.ciphertext, wrappedKey: ik.sealed.wrappedKey!, keyProvider: ik.sealed.keyProvider!, keyId: ik.sealed.keyId! });
+    identityKid = ik.kid;
+    identitySecret = ik.secret;
     await db.insert(schema.publishableKeys).values({ organizationId: org!.id, environmentId: prod!.id, publicToken: unpublishedPk });
 
-    const bus = new MemoryBus();
+    bus = new MemoryBus();
     manager = new RunManager({ db, bus, model, logger, coalesce: { ms: 5, chars: 256 } });
-    app = createApp({ db, keys, bus, manager, sessions, logger, health: async () => ({ status: 'ok', checks: { database: { status: 'ok', latencyMs: 1, required: true } } }) });
+    app = createApp({
+      bus,
+      loader: new ContextLoader(db, keys),
+      limits: new LimitPolicy({ db, limiter: new MemoryRateLimiter(), defaults: limitDefaults }),
+      limitDefaults,
+      identity: new IdentityVerifier(db, keys),
+      sessionStore: new SessionStore(db),
+      manager,
+      sessions,
+      sessionMaxHours: 24,
+      trustProxy: 0,
+      logger,
+      health: async () => ({ status: 'ok', checks: { database: { status: 'ok', latencyMs: 1, required: true } } }),
+    });
   });
 
   afterAll(async () => {
@@ -346,14 +381,17 @@ describe.skipIf(!url)('runtime HTTP', () => {
       expect(events.at(-1)!.event).toMatchObject({ type: 'run.completed', reason: 'cancelled' });
     });
 
-    it('ends sessions of a revoked key at once', async () => {
+    it('ends sessions of a revoked key once the console publishes the revocation', async () => {
       const s = await newSession();
       await database.db.update(schema.publishableKeys).set({ revokedAt: new Date() }).where(eq(schema.publishableKeys.id, keyId));
+      // The console revokes and then publishes `inv:key:<id>`; without it the cached key lives up to 30 s.
+      await bus.invalidate({ type: 'key', id: keyId });
       try {
         const res = await app.request('/v2/conversations', { method: 'POST', headers: authed(s.token) });
         expect(res.status).toBe(401);
       } finally {
         await database.db.update(schema.publishableKeys).set({ revokedAt: null }).where(eq(schema.publishableKeys.id, keyId));
+        await bus.invalidate({ type: 'key', id: keyId });
       }
     });
 
@@ -365,6 +403,137 @@ describe.skipIf(!url)('runtime HTTP', () => {
       expect(await res.json()).toMatchObject({ error: { code: 'invalid_request', retryable: false } });
       const notJson = await app.request(`/v2/conversations/${convo.id}/messages`, { method: 'POST', headers: authed(s.token), body: '{' });
       expect(notJson.status).toBe(400);
+    });
+  });
+
+  describe('v2 identity, sessions and limits', () => {
+    /** What a customer's backend signs for a signed-in visitor. */
+    const identityToken = (sub: string, extra: { attributes?: Record<string, unknown> } = {}) =>
+      signIdentityToken({ secret: identitySecret, kid: identityKid, user: { id: sub, email: `${sub}@shop.example`, name: sub, ...extra }, expiresIn: '10m' });
+    const startSession = (body: unknown, headers: Record<string, string> = {}) =>
+      app.request('/v2/session', { method: 'POST', headers: { Authorization: `Bearer ${pk}`, Origin: ORIGIN, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const refresh = (token: string, body: unknown = {}) => app.request('/v2/session/refresh', { method: 'POST', headers: authed(token), body: JSON.stringify(body) });
+    const newConversation = async (token: string) => ((await (await app.request('/v2/conversations', { method: 'POST', headers: authed(token) })).json()) as { id: string }).id;
+    const list = async (token: string) => ((await (await app.request('/v2/conversations', { headers: authed(token) })).json()) as { conversations: { id: string }[] }).conversations.map((c) => c.id);
+
+    it('identifies a session from a signed identity token, and refuses a bad one', async () => {
+      const res = await startSession({ user: await identityToken('cust-1') });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ sessionId: expect.stringMatching(/^ses_/), user: { id: 'cust-1' } });
+      const anon = (await (await startSession({})).json()) as { user: unknown };
+      expect(anon.user).toBeNull();
+      const forged = await new SignJWT({}).setProtectedHeader({ alg: 'HS256', kid: identityKid }).setSubject('cust-1').setExpirationTime('10m').sign(new TextEncoder().encode('isk_guess'));
+      const bad = await startSession({ user: forged });
+      expect(bad.status).toBe(401);
+      expect(await bad.json()).toMatchObject({ error: { code: 'identity_invalid', retryable: false } });
+      expect((await startSession({ user: 'x', extra: 1 })).status).toBe(400);
+    });
+
+    it('shows an end user their conversations from any session, and nobody else', async () => {
+      const a = (await (await startSession({ user: await identityToken('cust-2') })).json()) as { token: string };
+      const c1 = await newConversation(a.token);
+      const b = (await (await startSession({ user: await identityToken('cust-2') })).json()) as { token: string };
+      const c2 = await newConversation(b.token);
+      expect((await list(b.token)).sort()).toEqual([c1, c2].sort());
+      expect((await app.request(`/v2/conversations/${c1}`, { headers: authed(b.token) })).status).toBe(200);
+
+      const stranger = (await (await startSession({ user: await identityToken('cust-3') })).json()) as { token: string };
+      expect(await list(stranger.token)).toEqual([]);
+      expect((await app.request(`/v2/conversations/${c1}`, { headers: authed(stranger.token) })).status).toBe(404);
+      const anon = await newSession();
+      expect(await list(anon.token)).toEqual([]);
+    });
+
+    it('sends the identified user to webhooks, and nothing extra for anonymous sessions', async () => {
+      hooks.length = 0;
+      const s = (await (await startSession({ user: await identityToken('cust-4', { attributes: { tier: 'gold' } }) })).json()) as { token: string };
+      const convo = await newConversation(s.token);
+      script.push(call('c1', 'getStays', { city: 'Goa' }), say('Done.'));
+      await sse(await app.request(`/v2/conversations/${convo}/messages`, { method: 'POST', headers: authed(s.token), body: JSON.stringify({ text: 'stays' }) }));
+      expect(JSON.parse(hooks[0]!.body)).toEqual({
+        tool: 'getStays',
+        args: { city: 'Goa' },
+        tenantId: orgId,
+        tokenId: keyId,
+        user: { id: 'cust-4', email: 'cust-4@shop.example', name: 'cust-4', attributes: { tier: 'gold' } },
+      });
+    });
+
+    it('refreshes an expired token within the session lifetime, and not after it ends', async () => {
+      const s = await newSession();
+      clock += 2 * 60 * 60_000;
+      expect((await app.request('/v2/conversations', { method: 'POST', headers: authed(s.token) })).status).toBe(401);
+      const res = await refresh(s.token);
+      expect(res.status).toBe(200);
+      const next = (await res.json()) as { token: string; sessionId: string };
+      expect(next.sessionId).toBe(s.sessionId);
+      expect((await app.request('/v2/conversations', { method: 'POST', headers: authed(next.token) })).status).toBe(201);
+
+      await database.db.update(schema.sessions).set({ revokedAt: new Date() }).where(eq(schema.sessions.id, s.sessionId.slice(4)));
+      expect(await (await refresh(next.token)).json()).toMatchObject({ error: { code: 'invalid_session' } });
+      const ended = await newSession();
+      await database.db.update(schema.sessions).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.sessions.id, ended.sessionId.slice(4)));
+      expect((await refresh(ended.token)).status).toBe(401);
+      expect((await refresh('not-a-jwt')).status).toBe(401);
+    });
+
+    it('attaches a visitor who signs in mid-chat, with their conversation, and refuses a second user', async () => {
+      const s = await newSession();
+      const convo = await newConversation(s.token);
+      const res = await refresh(s.token, { user: await identityToken('cust-5') });
+      expect(res.status).toBe(200);
+      const signedIn = (await res.json()) as { token: string; user: { id: string } };
+      expect(signedIn.user).toEqual({ id: 'cust-5' });
+      // A later session of the same user sees the conversation started anonymously.
+      const later = (await (await startSession({ user: await identityToken('cust-5') })).json()) as { token: string };
+      expect(await list(later.token)).toContain(convo);
+
+      const other = await refresh(signedIn.token, { user: await identityToken('cust-6') });
+      expect(other.status).toBe(409);
+      expect(await other.json()).toMatchObject({ error: { code: 'identity_mismatch' } });
+    });
+
+    it('limits messages per session from the key, and ends with 429', async () => {
+      const [capped] = await database.db
+        .insert(schema.publishableKeys)
+        .values({ organizationId: orgId, environmentId: devId, publicToken: `pk_test_${randomBytes(8).toString('hex')}`, allowedOrigins: [ORIGIN], messagesPerSession: 1 })
+        .returning();
+      const res = await app.request('/v2/session', { method: 'POST', headers: { Authorization: `Bearer ${capped!.publicToken}`, Origin: ORIGIN } });
+      const s = (await res.json()) as { token: string };
+      const convo = await newConversation(s.token);
+      script.push(say('one'));
+      const first = await app.request(`/v2/conversations/${convo}/messages`, { method: 'POST', headers: authed(s.token), body: JSON.stringify({ text: 'hi' }) });
+      expect(first.status).toBe(200);
+      await sse(first);
+      const second = await app.request(`/v2/conversations/${convo}/messages`, { method: 'POST', headers: authed(s.token), body: JSON.stringify({ text: 'again' }) });
+      expect(second.status).toBe(429);
+      expect(await second.json()).toMatchObject({ error: { code: 'budget_exceeded' } });
+    });
+
+    it('rate limits by client address behind a trusted proxy, with Retry-After', async () => {
+      const strict = createApp({
+        bus,
+        loader: new ContextLoader(database.db, keys),
+        limits: new LimitPolicy({ db: database.db, limiter: new MemoryRateLimiter(), defaults: { ...limitDefaults, ipPerMinute: 2 } }),
+        limitDefaults,
+        identity: new IdentityVerifier(database.db, keys),
+        sessionStore: new SessionStore(database.db),
+        manager,
+        sessions,
+        sessionMaxHours: 24,
+        trustProxy: 1,
+        logger,
+        health: async () => ({ status: 'ok', checks: {} }),
+      });
+      const from = (ip: string) => strict.request('/v2/session', { method: 'POST', headers: { Authorization: `Bearer ${pk}`, Origin: ORIGIN, 'X-Forwarded-For': `6.6.6.6, ${ip}` } });
+      expect((await from('203.0.113.1')).status).toBe(201);
+      expect((await from('203.0.113.1')).status).toBe(201);
+      const limited = await from('203.0.113.1');
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(await limited.json()).toMatchObject({ error: { code: 'rate_limited', retryable: true } });
+      // Another address has its own bucket; the forged first hop is ignored.
+      expect((await from('203.0.113.2')).status).toBe(201);
     });
   });
 });

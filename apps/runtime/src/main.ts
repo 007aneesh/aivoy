@@ -8,7 +8,16 @@ import { loadConfig, loadEnvFiles } from '@aivoy/config';
 import { createContainer } from '@aivoy/container';
 import { createGateway } from '@aivoy/llm';
 import { startTelemetry } from '@aivoy/observability/telemetry';
-import { PostgresBus, RedisBus, RunManager } from '@aivoy/runtime-core';
+import {
+  ContextLoader,
+  createBus,
+  createRateLimiter,
+  IdentityVerifier,
+  LimitPolicy,
+  Maintenance,
+  RunManager,
+  SessionStore,
+} from '@aivoy/runtime-core';
 import { createApp } from './app';
 import { SessionSigner } from './session';
 
@@ -20,8 +29,17 @@ async function main() {
   const { logger, database, db, keys } = container;
 
   // Postgres LISTEN/NOTIFY by default, Redis pub/sub when REDIS_URL is set (ADR 0002).
-  const bus = config.redis ? new RedisBus(config.redis.url) : new PostgresBus(database);
+  const bus = createBus(config.redis?.url ?? null, database);
   container.lifecycle.add({ name: 'event-bus', required: true, start: () => bus.start(), stop: () => bus.stop(), check: () => bus.check() });
+  // Same choice for rate-limit buckets: one Redis round trip per take when Redis is configured.
+  const limiter = createRateLimiter(config.redis?.url ?? null, database);
+  container.lifecycle.add({ name: 'rate-limiter', required: false, stop: () => limiter.stop() });
+  const maintenance = new Maintenance({ database, logger, retention: config.runtime.retention });
+  container.lifecycle.add({ name: 'maintenance', required: false, start: async () => maintenance.start(), stop: () => maintenance.stop() });
+
+  const loader = new ContextLoader(db, keys);
+  const limitDefaults = config.runtime.limits;
+  const identity = new IdentityVerifier(db, keys, Date.now, (reason) => logger.warn('identity.rejected', { reason }));
 
   const model = createGateway({
     onCall: (call) => {
@@ -29,12 +47,25 @@ async function main() {
     },
   });
   const manager = new RunManager({ db, bus, model, logger, maxWallMs: config.runtime.maxRunMs });
-  const app = createApp({ db, keys, bus, manager, sessions: new SessionSigner(config.secrets.masterKey), logger, health: () => container.health() });
+  const app = createApp({
+    bus,
+    loader,
+    limits: new LimitPolicy({ db, limiter, defaults: limitDefaults }),
+    limitDefaults,
+    identity,
+    sessionStore: new SessionStore(db),
+    manager,
+    sessions: new SessionSigner(config.secrets.masterKey),
+    sessionMaxHours: config.runtime.sessionMaxHours,
+    trustProxy: config.runtime.trustProxy,
+    logger,
+    health: () => container.health(),
+  });
 
   await container.start();
   manager.start();
   const server = serve({ fetch: app.fetch, port: config.runtime.port, hostname: '0.0.0.0' }, (info) => {
-    logger.info('runtime.listening', { port: info.port, bus: bus.mode });
+    logger.info('runtime.listening', { port: info.port, bus: bus.mode, rateLimiter: limiter.mode });
   });
 
   let stopping = false;

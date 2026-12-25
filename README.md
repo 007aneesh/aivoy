@@ -81,7 +81,13 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 
 **Webhook tool router.** Turns the customer's existing REST API into LLM tools without them building anything new. Each call is HMAC-SHA256 signed (Stripe-style: `t={ts},v1={hex}`) with a 5-minute replay window and constant-time verification on the receiving side. The LLM's args are validated against the tool's JSON Schema before the webhook ever fires.
 
-**Origin-pinned public tokens.** `pk_*` tokens are safe in browser source because every request validates the `Origin` header against a per-token allowlist. CORS, monthly message caps, and per-token usage accounting all hang off the same row.
+**Origin-pinned public tokens.** `pk_*` tokens are safe in browser source because every request validates the `Origin` header against a per-token allowlist. A key with an empty allowlist is server-to-server only. CORS, monthly message caps, and per-token usage accounting all hang off the same row.
+
+**Identified visitors.** The customer's backend signs a short identity JWT with `@aivoy/server` (HS256, a per-environment key picked by `kid`, two active at once for rotation). The visitor's conversations then follow them across devices, and tool webhooks receive who they are. Anonymous visitors who sign in mid-chat keep their conversation.
+
+**Rate limits that hold across instances.** Token buckets per address, chat session, key and organization, plus concurrent-run and monthly caps, in Redis (one Lua call) or Postgres (one locked row). Keys and organizations override instance defaults in the console. Hot reads (keys, releases, snapshots, decrypted credentials) are cached in each runtime and invalidated by the console over the event bus.
+
+**Partitioned history with retention.** Messages and run event logs are partitioned by month; a maintenance job under an advisory lock keeps partitions ahead and drops expired months whole.
 
 **Card rendering in two flavors.**
 - React consumers: `<Concierge cards={{ flightCard: ({ data }) => <FlightCard {...data} /> }} />`
@@ -133,7 +139,10 @@ aivoy/
 │  ├─ llm/                  LLM gateway: providers, retries, fallbacks, breaker, model registry
 │  ├─ observability/        structured logger, OpenTelemetry setup
 │  ├─ protocol/             wire protocol v2: request, response and run event schemas
-│  └─ runtime-core/         agent loop, runs and their event log, event bus, webhook tools
+│  ├─ bus/                  event bus: Postgres LISTEN/NOTIFY or Redis pub/sub, run wake-ups and cache invalidations
+│  ├─ runtime-core/         agent loop, runs and their event log, identity, sessions, rate limits, caches, maintenance
+│  ├─ sdk-node/             `@aivoy/server`: sign identity tokens on the customer's server
+│  └─ secrets/              envelope encryption and master-key rotation
 ├─ deploy/docker/           image entrypoint (roles: console, runtime, migrate, doctor, cli)
 ├─ docs/architecture/       v2 design and ADRs
 ├─ Dockerfile               one image for every role

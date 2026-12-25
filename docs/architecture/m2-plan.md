@@ -71,7 +71,8 @@ Roles: `owner`, `admin`, `editor`, `analyst`, `viewer`. One pure function, `auth
 | `org.manage` (rename, delete) | ✓ | | | | |
 | `members.manage` (invite, change role, remove; admins cannot touch owners) | ✓ | ✓ | | | |
 | `credentials.manage` | ✓ | ✓ | | | |
-| `keys.manage` (publishable keys) | ✓ | ✓ | | | |
+| `keys.manage` (publishable keys, their limits, identity signing keys; M3b) | ✓ | ✓ | | | |
+| `limits.manage` (organization limits; M3b) | ✓ | ✓ | | | |
 | `webhook_secret.rotate` | ✓ | ✓ | | | |
 | `assistant.edit` (draft, tools) | ✓ | ✓ | ✓ | | |
 | `release.development` (publish, roll back) | ✓ | ✓ | ✓ | | |

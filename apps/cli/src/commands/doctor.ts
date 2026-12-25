@@ -86,6 +86,22 @@ async function credentialKeysCheck(sql: postgres.Sql, env: Env): Promise<Check |
   return { status: 'warn', label: `${legacy + oldKey} credential(s) need rewrapping (${parts})`, detail: 'run `pnpm aivoy secrets rewrap`' };
 }
 
+/**
+ * Since M3b a key with no allowed origins is server-to-server only: the
+ * runtime refuses browser requests with it. Before, such a key accepted any
+ * origin, so an embed using one stops working after the upgrade.
+ */
+async function serverOnlyKeysCheck(sql: postgres.Sql): Promise<Check | null> {
+  const [row] = await sql<{ n: number }[]>`
+    select count(*)::int as n from publishable_keys where revoked_at is null and jsonb_array_length(allowed_origins) = 0`;
+  if (!row?.n) return null;
+  return {
+    status: 'warn',
+    label: `${row.n} active key(s) have no allowed origins and refuse browser requests`,
+    detail: 'add the site origins under Keys if a page embeds them; keys used only from servers need nothing',
+  };
+}
+
 /** The oldest Node release aivoy runs on. The AI SDK and Hono need 22.12. */
 export const MIN_NODE = [22, 12] as const;
 
@@ -143,6 +159,8 @@ export async function runChecks({ root, env = process.env, checkDocker = dockerR
         if (status.pending.length === 0) {
           const secretsCheck = await credentialKeysCheck(sql, env);
           if (secretsCheck) add(secretsCheck);
+          const keysCheck = await serverOnlyKeysCheck(sql);
+          if (keysCheck) add(keysCheck);
         }
       } catch (e) {
         add({ status: 'fail', label: 'migration status unknown', detail: e instanceof Error ? e.message : String(e) });

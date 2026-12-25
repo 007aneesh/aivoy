@@ -145,9 +145,26 @@ describe('runtime scope', () => {
 
   it('loads without console auth or a public URL, with runtime defaults', () => {
     const c = loadConfig({ scope: 'runtime', env: runtimeEnv });
-    expect(c.runtime).toEqual({ port: 3040, url: 'http://localhost:3040', drainTimeoutMs: 25_000, maxRunMs: 120_000 });
+    expect(c.runtime).toEqual({
+      port: 3040,
+      url: 'http://localhost:3040',
+      drainTimeoutMs: 25_000,
+      maxRunMs: 120_000,
+      sessionMaxHours: 24,
+      trustProxy: 0,
+      limits: { ipPerMinute: 60, sessionPerMinute: 20, messagesPerSession: 200, keySessionsPerMinute: 120, keyPerMinute: 600, orgPerMinute: 1200, orgConcurrentRuns: 100 },
+      retention: { conversationDays: 90, runStepsDays: 30 },
+    });
     expect(c.redis).toBeUndefined();
     expect('auth' in c).toBe(false);
+  });
+
+  it('reads limit, retention and proxy overrides, and rejects nonsense', () => {
+    const c = loadConfig({ scope: 'runtime', env: { ...runtimeEnv, AIVOY_LIMIT_IP_PER_MIN: '5', AIVOY_TRUST_PROXY: '1', AIVOY_RUN_STEPS_RETENTION_DAYS: '7' } });
+    expect(c.runtime.limits.ipPerMinute).toBe(5);
+    expect(c.runtime.trustProxy).toBe(1);
+    expect(c.runtime.retention).toEqual({ conversationDays: 90, runStepsDays: 7 });
+    expect(() => loadConfig({ scope: 'runtime', env: { ...runtimeEnv, AIVOY_LIMIT_KEY_PER_MIN: '0' } })).toThrow(/runtime\.limits\.keyPerMinute/);
   });
 
   it('reads overrides and rejects a bad runtime URL', () => {

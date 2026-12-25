@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aivoy/bus": "workspace:*",
     "@aivoy/core": "workspace:*",
     "@aivoy/db": "workspace:*",
     "@aivoy/llm": "workspace:*",
@@ -19,7 +20,8 @@
     "@aivoy/secrets": "workspace:*",
     "@opentelemetry/api": "~1.9.0",
     "drizzle-orm": "^0.36.4",
-    "ioredis": "^6.1.1"
+    "ioredis": "^6.1.1",
+    "jose": "^6.3.1"
   },
   "devDependencies": {
     "@aivoy/config": "workspace:*",

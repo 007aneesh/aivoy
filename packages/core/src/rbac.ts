@@ -6,6 +6,7 @@ export const ACTIONS = [
   'members.manage',
   'credentials.manage',
   'keys.manage',
+  'limits.manage',
   'webhook_secret.rotate',
   'assistant.edit',
   'release.development',
@@ -25,7 +26,10 @@ const MATRIX: Record<Action, readonly Role[]> = {
   'org.manage': ['owner'],
   'members.manage': ['owner', 'admin'],
   'credentials.manage': ['owner', 'admin'],
+  // Publishable keys, their limits and identity signing keys.
   'keys.manage': ['owner', 'admin'],
+  // Organization-wide rate limits and caps.
+  'limits.manage': ['owner', 'admin'],
   'webhook_secret.rotate': ['owner', 'admin'],
   'assistant.edit': ['owner', 'admin', 'editor'],
   'release.development': ['owner', 'admin', 'editor'],

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '@aivoy/db';
-import { decryptSecret, LocalKeyProvider, credentialAad } from '@aivoy/secrets';
+import { credentialAad, decryptSecret, generateIdentityKey, identityKeyAad, LocalKeyProvider } from '@aivoy/secrets';
 import { runChecks } from './commands/doctor';
 import { secrets } from './commands/secrets';
 import { createOutput } from './ui';
@@ -95,6 +95,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('aivoy secrets rewrap against Po
     expect(again.text()).toContain('converted 0 legacy credential(s)');
     expect(again.text()).toContain('rewrapped 0 data key(s)');
     expect(await doctorLabel()).toMatchObject({ status: 'ok', label: 'credentials use the current master key (1)' });
+  });
+
+  it('rewraps identity signing keys with the credentials', async () => {
+    const [prod] = await sql`insert into environments (organization_id, slug, name) values (${orgId}, 'production', 'Production') returning id`;
+    const { kid, secret, sealed } = await generateIdentityKey(new LocalKeyProvider({ masterKey: OLD }), orgId);
+    await sql`insert into identity_signing_keys (organization_id, environment_id, kid, encrypted_secret, wrapped_key, key_provider, key_id)
+      values (${orgId}, ${prod!.id}, ${kid}, ${sealed.ciphertext}, ${sealed.wrappedKey}, ${sealed.keyProvider}, ${sealed.keyId})`;
+    const c = capture();
+    expect(await secrets({ out: c.out, sub: 'rewrap' })).toBe(0);
+    expect(c.text()).toContain('rewrapped 1 of 1 identity key(s)');
+    const [row] = await sql`select encrypted_secret, wrapped_key, key_provider, key_id from identity_signing_keys`;
+    const onlyNew = new LocalKeyProvider({ masterKey: NEW });
+    expect(row!.key_id).toBe(onlyNew.currentKeyId());
+    expect(await decryptSecret(onlyNew, { ciphertext: row!.encrypted_secret, wrappedKey: row!.wrapped_key, keyProvider: row!.key_provider, keyId: row!.key_id }, identityKeyAad(orgId, kid))).toBe(secret);
+  });
+
+  it('doctor warns about keys that became server-to-server only', async () => {
+    const [prod] = await sql`select id from environments where organization_id = ${orgId} limit 1`;
+    await sql`insert into publishable_keys (organization_id, environment_id, public_token, allowed_origins) values (${orgId}, ${prod!.id}, 'pk_server_only', '[]')`;
+    const checks = await runChecks({ root: mkdtempSync(join(tmpdir(), 'aivoy-cli-')), env: env(), checkDocker: () => true });
+    expect(checks.find((c) => /allowed origins/.test(c.label))).toMatchObject({ status: 'warn', label: '1 active key(s) have no allowed origins and refuse browser requests' });
   });
 
   it('fails and names the fix when no configured key opens a credential', async () => {

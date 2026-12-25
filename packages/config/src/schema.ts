@@ -101,6 +101,32 @@ export const RuntimeSchema = z
     drainTimeoutMs: z.coerce.number().int().min(0).default(25_000),
     /** Longest a single run may take before it is stopped. */
     maxRunMs: z.coerce.number().int().min(1_000).default(120_000),
+    /** A session can be refreshed until this many hours after it started. */
+    sessionMaxHours: z.coerce.number().int().min(1).max(24 * 30).default(24),
+    /**
+     * How many proxies in front of the runtime append to `X-Forwarded-For`.
+     * 0 (default) uses the socket address and ignores the header, which a
+     * client could forge.
+     */
+    trustProxy: z.coerce.number().int().min(0).max(10).default(0),
+    /** Instance defaults. Keys and organizations override them in the console. */
+    limits: z
+      .object({
+        ipPerMinute: z.coerce.number().int().min(1).default(60),
+        sessionPerMinute: z.coerce.number().int().min(1).default(20),
+        messagesPerSession: z.coerce.number().int().min(1).default(200),
+        keySessionsPerMinute: z.coerce.number().int().min(1).default(120),
+        keyPerMinute: z.coerce.number().int().min(1).default(600),
+        orgPerMinute: z.coerce.number().int().min(1).default(1200),
+        orgConcurrentRuns: z.coerce.number().int().min(1).default(100),
+      })
+      .default({}),
+    retention: z
+      .object({
+        conversationDays: z.coerce.number().int().min(1).default(90),
+        runStepsDays: z.coerce.number().int().min(1).default(30),
+      })
+      .default({}),
   })
   .default({});
 

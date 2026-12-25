@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -337,6 +338,10 @@ export const publishableKeys = pgTable(
     dailyTokenCap: integer('daily_token_cap'),
     /** Hard ceiling on tokens spent in a single turn (one user message). NULL = unlimited. */
     perTurnTokenCap: integer('per_turn_token_cap'),
+    /** Rate-limit overrides. NULL uses the instance default (docs/architecture/m3-plan.md, M3b). */
+    sessionsPerMinute: integer('sessions_per_minute'),
+    messagesPerMinute: integer('messages_per_minute'),
+    messagesPerSession: integer('messages_per_session'),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -406,25 +411,36 @@ export const conversations = pgTable(
       .references(() => environments.id, { onDelete: 'cascade' }),
     keyId: uuid('key_id').references(() => publishableKeys.id, { onDelete: 'set null' }),
     sessionId: text('session_id').notNull(),
+    /** Set when the session is identified; the end user sees the conversation from any session. */
+    endUserId: uuid('end_user_id').references(() => endUsers.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastMessageAt: timestamp('last_message_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
     organizationTimeIdx: index('conversations_organization_time_idx').on(t.organizationId, t.createdAt),
+    sessionIdx: index('conversations_session_idx').on(t.sessionId),
+    endUserTimeIdx: index('conversations_end_user_time_idx').on(t.endUserId, t.lastMessageAt).where(sql`end_user_id is not null`),
   }),
 );
 
 /**
  * Turns in model form, in order. `content` holds the text, tool calls or tool
  * result for its role; the protocol's display parts are projected from it.
+ *
+ * Partitioned by month on `conversation_created_at` (migration 0007), so all
+ * of a conversation's messages share a partition and `(conversation_id, seq)`
+ * stays unique. `conversations.created_at` and `runs.created_at` are partition
+ * keys of their children and must never be updated. drizzle-kit does not model partitioning: the migration
+ * creates the partitioned table by hand.
  */
 export const messages = pgTable(
   'messages',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
+    id: uuid('id').notNull().defaultRandom(),
     conversationId: uuid('conversation_id')
       .notNull()
       .references(() => conversations.id, { onDelete: 'cascade' }),
+    conversationCreatedAt: timestamp('conversation_created_at', { withTimezone: true }).notNull(),
     seq: integer('seq').notNull(),
     role: messageRoleEnum('role').notNull(),
     content: jsonb('content').notNull(),
@@ -432,7 +448,7 @@ export const messages = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
-    conversationSeqIdx: uniqueIndex('messages_conversation_seq_idx').on(t.conversationId, t.seq),
+    pk: primaryKey({ name: 'messages_pkey', columns: [t.conversationId, t.seq, t.conversationCreatedAt] }),
   }),
 );
 
@@ -475,6 +491,11 @@ export const runs = pgTable(
     activeIdx: index('runs_active_idx')
       .on(t.status)
       .where(sql`status in ('queued', 'running', 'awaiting_client_tool')`),
+    // Concurrent-run limit per organization counts these.
+    organizationActiveIdx: index('runs_organization_active_idx')
+      .on(t.organizationId)
+      .where(sql`status in ('queued', 'running', 'awaiting_client_tool')`),
+    sourceTimeIdx: index('runs_v1_time_idx').on(t.createdAt).where(sql`conversation_id is null`),
     // At most one active run per conversation: a second send waits for the first to finish.
     conversationActiveIdx: uniqueIndex('runs_conversation_active_idx')
       .on(t.conversationId)
@@ -482,22 +503,136 @@ export const runs = pgTable(
   }),
 );
 
-/** Append-only event log of a run. `seq` is the SSE event id; resume replays from here. */
+/**
+ * Append-only event log of a run. `seq` is the SSE event id; resume replays
+ * from here. Partitioned by month on `run_created_at` (migration 0007): all
+ * of a run's steps share a partition, so `(run_id, seq)` stays unique.
+ */
 export const runSteps = pgTable(
   'run_steps',
   {
     runId: uuid('run_id')
       .notNull()
       .references(() => runs.id, { onDelete: 'cascade' }),
+    runCreatedAt: timestamp('run_created_at', { withTimezone: true }).notNull(),
     seq: integer('seq').notNull(),
     type: text('type').notNull(),
     payload: jsonb('payload').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
-    pk: primaryKey({ name: 'run_steps_pkey', columns: [t.runId, t.seq] }),
+    pk: primaryKey({ name: 'run_steps_pkey', columns: [t.runId, t.seq, t.runCreatedAt] }),
   }),
 );
+
+/**
+ * Per-environment HS256 secrets that customers' backends sign identity JWTs
+ * with. The JWT header's `kid` selects the key, so two can be active during
+ * a rotation. The secret is sealed like provider credentials.
+ */
+export const identitySigningKeys = pgTable(
+  'identity_signing_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    kid: text('kid').notNull(),
+    encryptedSecret: text('encrypted_secret').notNull(),
+    wrappedKey: text('wrapped_key').notNull(),
+    keyProvider: text('key_provider').notNull(),
+    keyId: text('key_id').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => ({
+    kidIdx: uniqueIndex('identity_signing_keys_kid_idx').on(t.kid),
+    environmentIdx: index('identity_signing_keys_environment_idx').on(t.environmentId),
+  }),
+);
+
+/** End users identified by a customer's identity JWT. `external_id` is the JWT `sub`. */
+export const endUsers = pgTable(
+  'end_users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    externalId: text('external_id').notNull(),
+    email: text('email'),
+    name: text('name'),
+    attributes: jsonb('attributes').$type<Record<string, unknown>>().notNull().default({}),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    externalIdx: uniqueIndex('end_users_environment_external_idx').on(t.environmentId, t.externalId),
+  }),
+);
+
+/**
+ * Widget sessions. The session token is stateless for reads; this row makes
+ * refresh, revocation and the messages-per-session limit possible.
+ */
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    keyId: uuid('key_id')
+      .notNull()
+      .references(() => publishableKeys.id, { onDelete: 'cascade' }),
+    endUserId: uuid('end_user_id').references(() => endUsers.id, { onDelete: 'set null' }),
+    origin: text('origin'),
+    messageCount: integer('message_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Absolute end: refresh never extends a session past it. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => ({
+    expiresIdx: index('sessions_expires_idx').on(t.expiresAt),
+    endUserIdx: index('sessions_end_user_idx').on(t.endUserId).where(sql`end_user_id is not null`),
+  }),
+);
+
+/** Per-organization limit overrides. NULL uses the instance default. */
+export const organizationLimits = pgTable('organization_limits', {
+  organizationId: uuid('organization_id')
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  messagesPerMinute: integer('messages_per_minute'),
+  concurrentRuns: integer('concurrent_runs'),
+  monthlyMessageCap: integer('monthly_message_cap'),
+  dailyTokenBudget: integer('daily_token_budget'),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Token buckets for the Postgres rate limiter. UNLOGGED (migration 0007):
+ * counters need no crash safety and skip the WAL.
+ */
+export const rateLimitBuckets = pgTable('rate_limit_buckets', {
+  key: text('key').primaryKey(),
+  tokens: doublePrecision('tokens').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 // Row helpers for the type-safe selects in the rest of the app.
 export type Organization = typeof organizations.$inferSelect;
@@ -517,5 +652,9 @@ export type Conversation = typeof conversations.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type Run = typeof runs.$inferSelect;
 export type RunStep = typeof runSteps.$inferSelect;
+export type IdentitySigningKey = typeof identitySigningKeys.$inferSelect;
+export type EndUser = typeof endUsers.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
+export type OrganizationLimits = typeof organizationLimits.$inferSelect;
 
 export const _migrationGuard = sql`-- intentionally empty`;

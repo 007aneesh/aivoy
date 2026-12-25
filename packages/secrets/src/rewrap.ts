@@ -1,4 +1,5 @@
-import { needsRewrap, rewrapSecret, type SealedSecret } from './envelope';
+import { randomBytes } from 'node:crypto';
+import { encryptSecret, needsRewrap, rewrapSecret, type SealedSecret } from './envelope';
 import type { KeyProvider } from './provider';
 
 /**
@@ -10,10 +11,32 @@ export function credentialAad(organizationId: string): string {
   return `org:${organizationId}`;
 }
 
+/**
+ * Associated data for identity signing keys: binds each secret to its
+ * organization and `kid`, so a value copied to another row does not decrypt.
+ */
+export function identityKeyAad(organizationId: string, kid: string): string {
+  return `identity:${organizationId}:${kid}`;
+}
+
+/**
+ * A new identity signing key (M3b): the `kid` customers put in the JWT
+ * header, the secret shown once in the console, and the secret sealed for
+ * storage. 32 random bytes; the customer's JWT library signs with the
+ * secret's UTF-8 bytes, which carry the same 256 bits.
+ */
+export async function generateIdentityKey(provider: KeyProvider, organizationId: string): Promise<{ kid: string; secret: string; sealed: SealedSecret }> {
+  const kid = `ik_${randomBytes(9).toString('base64url')}`;
+  const secret = `isk_${randomBytes(32).toString('base64url')}`;
+  return { kid, secret, sealed: await encryptSecret(provider, secret, identityKeyAad(organizationId, kid)) };
+}
+
 export interface StoredSecret {
   id: string;
   organizationId: string;
   sealed: SealedSecret;
+  /** Associated data the secret is bound to. Default: the provider credential AAD for `organizationId`. */
+  aad?: string;
 }
 
 export interface RewrapReport {
@@ -40,7 +63,7 @@ export async function rewrapAll(
   for (const row of rows) {
     if (!needsRewrap(keys, row.sealed)) continue;
     try {
-      const next = await rewrapSecret(keys, row.sealed, credentialAad(row.organizationId));
+      const next = await rewrapSecret(keys, row.sealed, row.aad ?? credentialAad(row.organizationId));
       if (!next) continue;
       if (!opts.dryRun && !(await save(row, next))) {
         report.skipped++;
