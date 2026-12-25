@@ -1,11 +1,12 @@
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { migrateQueue } from '@aivoy/knowledge';
 import postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import { runMigrations } from '@aivoy/db';
 import { init } from './commands/init';
-import { nodeVersionCheck, runChecks, runtimeCheck } from './commands/doctor';
+import { nodeVersionCheck, pgvectorCheck, jobQueueCheck, runChecks, runtimeCheck } from './commands/doctor';
 import { createOutput } from './ui';
 
 function capture() {
@@ -27,6 +28,19 @@ describe('nodeVersionCheck', () => {
     expect(nodeVersionCheck('22.11.0').status).toBe('fail');
     expect(nodeVersionCheck('22.12.0').status).toBe('ok');
     expect(nodeVersionCheck('24.1.0').status).toBe('ok');
+  });
+});
+
+describe('pgvectorCheck', () => {
+  it('fails without pgvector 0.8, because migrations stop there', () => {
+    expect(pgvectorCheck({ available: null, installed: null, canCreate: true })).toMatchObject({ status: 'fail', label: 'pgvector not available' });
+    expect(pgvectorCheck({ available: '0.7.4', installed: null, canCreate: true })).toMatchObject({ status: 'fail', detail: expect.stringContaining('upgrade pgvector') });
+    expect(pgvectorCheck({ available: '0.8.1', installed: '0.7.4', canCreate: true })).toMatchObject({ status: 'fail', detail: expect.stringContaining('ALTER EXTENSION') });
+  });
+  it('warns when the role cannot enable it', () => {
+    expect(pgvectorCheck({ available: '0.8.1', installed: null, canCreate: false })).toMatchObject({ status: 'warn', detail: expect.stringContaining('CREATE EXTENSION') });
+    expect(pgvectorCheck({ available: '0.8.1', installed: '0.8.1', canCreate: false })).toMatchObject({ status: 'ok' });
+    expect(pgvectorCheck({ available: '1.0.0', installed: null, canCreate: true })).toMatchObject({ status: 'ok' });
   });
 });
 
@@ -108,6 +122,7 @@ describe('doctor checks', () => {
     const target = new URL(process.env.TEST_DATABASE_URL!);
     target.pathname = `/${name}`;
     await runMigrations({ url: target.toString(), ssl: 'auto' });
+    await migrateQueue({ url: target.toString(), ssl: 'auto' });
     const env = {
       DATABASE_URL: target.toString(),
       AIVOY_MASTER_KEY: KEY,
@@ -117,6 +132,12 @@ describe('doctor checks', () => {
     };
     const checks = await runChecks({ root, env, checkDocker: () => true, probeRuntime: async () => ({ reachable: true, status: 'ok', bus: 'postgres' }) });
     expect(checks.filter((c) => c.status === 'fail')).toEqual([]);
-    expect(checks.map((c) => c.label)).toEqual(expect.arrayContaining(['configuration valid', 'pgvector available']));
+    expect(checks.map((c) => c.label)).toEqual(expect.arrayContaining(['configuration valid', expect.stringMatching(/^pgvector \d+\.\d+/), 'job queue ready']));
+
+    // A job nobody picks up is the only sign that no worker runs.
+    const sql = postgres(target.toString(), { max: 1, onnotice: () => {} });
+    await sql`insert into pgboss.job (name, start_after) values ('kb.ingest', now() - interval '12 minutes')`;
+    expect(await jobQueueCheck(sql)).toMatchObject({ status: 'warn', label: '1 job(s) waiting for up to 12 min' });
+    await sql.end();
   });
 });

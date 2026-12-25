@@ -1,8 +1,8 @@
 # Deploying aivoy
 
-Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon and Clerk. Both need Postgres 14+ (16 with pgvector recommended) and a Clerk instance for console sign-in.
+Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon and Clerk. Both need Postgres 14+ with pgvector 0.8 or later (16 recommended) and a Clerk instance for console sign-in.
 
-Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs two processes from the same image: `console` and `runtime`. The console's `/embed/v1/*` routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502.
+Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs three processes from the same image: `console`, `runtime` and, since M5a, `worker`, which ingests knowledge. The console's `/embed/v1/*` routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502. Without a worker, uploads and crawls wait; chat is unaffected.
 
 ## Configuration
 
@@ -19,8 +19,8 @@ Every process reads the same variables. `.env.example` documents each one.
 | `NEXT_PUBLIC_APP_URL` | yes | Public URL of the console, e.g. `https://aivoy.example.com`. |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL` etc. | no | Defaults: `/sign-in`, `/sign-up`, `/dashboard`. |
 | `LOG_LEVEL` | no | `debug`, `info` (default), `warn`, `error`. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | OTLP/HTTP collector. When set, the runtime and console export traces and push metrics every 15 s. Off when unset. |
-| `AIVOY_METRICS_PORT` | no | Runtime only. Serves Prometheus metrics at `http://<host>:<port>/metrics`. Off when unset. Keep the port on the private network. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | OTLP/HTTP collector. When set, the runtime, worker and console export traces and push metrics every 15 s. Off when unset. |
+| `AIVOY_METRICS_PORT` | no | Runtime and worker. Serves Prometheus metrics at `http://<host>:<port>/metrics`. Off when unset. Keep the port on the private network. |
 | `DATABASE_POOL_MAX` | no | Defaults to 10, or 1 on Vercel. |
 | `AIVOY_RUNTIME_URL` | console | Where the console reaches the runtime. Default `http://localhost:3040`. |
 | `AIVOY_RUNTIME_PORT` | no | Port the runtime listens on. Default 3040. |
@@ -32,8 +32,14 @@ Every process reads the same variables. `.env.example` documents each one.
 | `AIVOY_LIMIT_*` | no | Instance rate-limit defaults: `IP_PER_MIN` (60), `SESSION_PER_MIN` (20), `MESSAGES_PER_SESSION` (200), `KEY_SESSIONS_PER_MIN` (120), `KEY_PER_MIN` (600), `ORG_PER_MIN` (1200), `ORG_CONCURRENT_RUNS` (100). Keys and organizations override them in the console. |
 | `AIVOY_CONVERSATION_RETENTION_DAYS` | no | Conversations, their messages and v1 runs older than this are deleted. Default 90. |
 | `AIVOY_RUN_STEPS_RETENTION_DAYS` | no | Run event logs (used to resume streams) older than this are dropped by month. Default 30. |
+| `AIVOY_WORKER_PORT` | no | Port of the worker's `/api/live` and `/api/health`. Default 3050. |
+| `AIVOY_WORKER_METRICS_PORT` | no | Used by the worker instead of `AIVOY_METRICS_PORT`, for a runtime and a worker on one machine. |
+| `AIVOY_WORKER_CONCURRENCY` | no | Documents one worker ingests at once. Default 4. |
+| `AIVOY_WORKER_DRAIN_MS` | no | On SIGTERM, how long running jobs may finish. Default 25000. An unfinished job is retried by another worker. |
+| `AIVOY_CRAWL_ALLOW_PRIVATE` | no | `true` lets the crawler reach private and loopback addresses. Default off. Anyone who can edit knowledge could then read what the worker can reach. Set it on the console and the worker. |
+| `AIVOY_S3_BUCKET`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | no | An S3-compatible bucket for knowledge files, in place of Postgres. Set the same values on the console and the worker. Files stored before stay readable in Postgres. Region defaults to `us-east-1`. |
 
-The runtime needs `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no Clerk keys or `NEXT_PUBLIC_*` values.
+The runtime and the worker need `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no Clerk keys or `NEXT_PUBLIC_*` values.
 
 Configuration is validated when a process starts. A missing or invalid value stops it with every problem listed. Run `aivoy doctor` (or the image's `doctor` role) to check a deployment's configuration and dependencies.
 
@@ -46,6 +52,7 @@ docker build -t aivoy \
 
 docker run --rm --env-file .env aivoy migrate                  # apply migrations, then exit
 docker run -d -p 3040:3040 --env-file .env aivoy runtime       # chat runtime
+docker run -d --stop-timeout 35 --env-file .env aivoy worker    # knowledge jobs
 docker run -d -p 3030:3030 --env-file .env \
   -e AIVOY_RUNTIME_URL=http://RUNTIME_HOST:3040 aivoy            # console
 docker run --rm --env-file .env aivoy doctor                   # optional: check everything
@@ -55,7 +62,8 @@ docker run --rm --env-file .env aivoy doctor                   # optional: check
 |---|---|
 | `console` (default) | Next.js console and the widget bundles on `$PORT` (3030). `/embed/v1/*` forwards to the runtime. |
 | `runtime` | Chat runtime on `AIVOY_RUNTIME_PORT` (3040): the v2 API (`/v2/*`) and the v1 embed API. Scale it on its own. |
-| `migrate` | Applies pending migrations and exits. Run it before each new `console` version. |
+| `worker` | Ingests documents and crawls websites. Run one or more; they share the jobs. Serves only health checks, on `AIVOY_WORKER_PORT` (3050): do not expose it. |
+| `migrate` | Applies pending migrations, prepares the job queue and exits. Run it before each new `console` version. |
 | `doctor` | Checks configuration, database, pgvector, migrations, the event bus and runtime reachability. Exits 1 on a problem. |
 | `cli <args>` | Any `aivoy` CLI command |
 
@@ -68,10 +76,10 @@ Runs are spread across runtime instances by the load balancer. No sticky session
 To try the whole stack locally:
 
 ```bash
-docker compose --profile app up --build   # Postgres, migrate, runtime, console
+docker compose --profile app up --build   # Postgres, migrate, runtime, worker, console
 ```
 
-On Kubernetes, run `migrate` as a Job (or init container) per release, and `console` and `runtime` as separate Deployments, each with `/api/live` as the liveness probe and `/api/health` as the readiness probe.
+On Kubernetes, run `migrate` as a Job (or init container) per release, and `console`, `runtime` and `worker` as separate Deployments, each with `/api/live` as the liveness probe and `/api/health` as the readiness probe.
 
 ## Vercel + Neon + Clerk
 
@@ -80,10 +88,12 @@ On Kubernetes, run `migrate` as a Job (or init container) per release, and `cons
    DATABASE_URL='postgres://...neon...' pnpm aivoy migrate
    ```
 2. Import the repo into Vercel with root directory `apps/cloud`. `vercel.json` installs from the repo root and builds with `turbo run build --filter=@aivoy/cloud`, which builds the widget bundle first.
-3. Run the `runtime` container on a host for long-lived processes (Fly.io, Render, Railway, ECS, Kubernetes) with the same `DATABASE_URL` and `AIVOY_MASTER_KEY`.
+3. Run the `runtime` and `worker` containers on a host for long-lived processes (Fly.io, Render, Railway, ECS, Kubernetes) with the same `DATABASE_URL` and `AIVOY_MASTER_KEY`.
 4. Add the variables from the table above to Vercel, with `AIVOY_RUNTIME_URL` set to the runtime's URL, and deploy.
 
 Vercel forwards `/embed/v1/chat` to the runtime, so each chat is still one long-lived function invocation on Vercel. Hobby's execution limit is too small for production; use Pro, or point v2 clients at the runtime directly.
+
+Vercel refuses request bodies over 4.5 MB, so larger knowledge uploads need the console on another host.
 
 Run `pnpm aivoy migrate` against the production database whenever `packages/db/migrations` gains a file, before deploying the code that needs it.
 
@@ -125,11 +135,20 @@ Each provider credential is sealed with its own data key, and the master key wra
 
 Migration 0007 converts both tables in place: it copies every row into the partitioned table in one transaction. Large installations should run it in a quiet period, after a backup. The migration's header lists the manual rollback steps.
 
+## Knowledge
+
+The console stores an uploaded file and queues a job in one transaction. A worker parses the file, splits it into passages, embeds them with the collection's credential and replaces the document's passages in one step. Jobs live in Postgres, in the `pgboss` schema.
+
+- **Retries:** a job that fails for a passing reason (provider down, rate limit) runs up to five times over several minutes, then the document shows `Failed` with the reason. A file aivoy cannot read, or a refused key, fails at once. The previous version of a document stays in use until a new one is ready.
+- **Worker crash:** another worker picks the job up after its heartbeat stops, within about two minutes.
+- **Files:** a replaced or deleted file is removed from storage within 10 minutes. Files of an organization that is deleted directly in SQL stay in S3: remove `aivoy/<organization id>/` from the bucket.
+- **Crawler:** it only connects to public addresses, checked again on every connection and redirect, follows `robots.txt`, stays on one host and reads at most 500 pages per website. Restrict the worker's outbound network as well if your platform allows it.
+
 ## Metrics and alerts
 
-The runtime records chat runs, model calls, rate-limit and identity rejections, cache hits and maintenance passes. Export them with `AIVOY_METRICS_PORT` (Prometheus scrapes the runtime) or `OTEL_EXPORTER_OTLP_ENDPOINT` (pushed to your collector). The console pushes its metrics over OTLP only.
+The runtime records chat runs, model calls, rate-limit and identity rejections, cache hits and maintenance passes; the worker records knowledge jobs, documents, embedding calls and queue delay. Export them with `AIVOY_METRICS_PORT` (Prometheus scrapes both) or `OTEL_EXPORTER_OTLP_ENDPOINT` (pushed to your collector). The console pushes its metrics over OTLP only.
 
-`deploy/prometheus/aivoy-alerts.yml` holds the alert rules, and `deploy/prometheus/prometheus.example.yml` a scrape config: the rules expect the runtime's job to be called `aivoy-runtime`. Route the alerts to a person or a channel with Alertmanager. Every rule has a unit test (`promtool test rules deploy/prometheus/aivoy-alerts.test.yml`), and CI fails if a rule uses a metric the code no longer records.
+`deploy/prometheus/aivoy-alerts.yml` holds the alert rules, and `deploy/prometheus/prometheus.example.yml` a scrape config: the rules expect jobs called `aivoy-runtime` and `aivoy-worker`. Route the alerts to a person or a channel with Alertmanager. Every rule has a unit test (`promtool test rules deploy/prometheus/aivoy-alerts.test.yml`), and CI fails if a rule uses a metric the code no longer records.
 
 | Alert | Severity | What to do |
 |---|---|---|
@@ -146,10 +165,24 @@ The runtime records chat runs, model calls, rate-limit and identity rejections, 
 | `AivoyRateLimitRejectionsHigh` | warning | Over 1 refusal per second for one limit scope. Abuse from one IP or key, or limits too low for real traffic. |
 | `AivoyIdentityRejectionsHigh` | warning | Identity tokens are refused. Usually a revoked or rotated identity key still used by your server, or clock skew. |
 | `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
+| `AivoyWorkerDown` | critical | Uploads and crawls wait. Check the process, `/api/health` and its logs. |
+| `AivoyEmbeddingCredentialRejected` | critical | A provider refused the key a collection uses. Fix it, then press Try again on the failed documents. |
+| `AivoyIngestionFailureRateHigh` | warning | Over 20 % of document jobs fail. Look for `job.failed` in the worker logs. |
+| `AivoyKnowledgeQueueStalled` | warning | A job has waited over 10 minutes. Add workers or raise `AIVOY_WORKER_CONCURRENCY`. |
+| `AivoyKnowledgeUpkeepFailing` | warning | Scheduled crawls or file cleanup fail repeatedly. See `job.failed`. |
+| `AivoyKnowledgeUpkeepNotRunning` | warning | Scheduled crawls or file cleanup have not run for an hour. Restart the workers. |
 
 ## Load testing
 
 `packages/loadtest/run.sh` runs k6 against a runtime with a mock model server, so it measures aivoy and not a provider. See `packages/loadtest/README.md` and the baseline in `docs/architecture/m3c-baseline.md`. CI runs it for one minute on every pull request.
+
+## Upgrading to M5a
+
+1. **pgvector 0.8 or later is now required**, also if you do not use knowledge. `aivoy doctor` checks it. Neon, RDS, Cloud SQL and Supabase offer it; self-hosted Postgres needs the extension package installed (the `pgvector/pgvector:pg16` image has it).
+2. Run `aivoy migrate` with a role that may create extensions and schemas. It enables `vector`, adds five empty tables and creates the `pgboss` schema. No existing table changes. If your role may not create extensions, have an administrator run `CREATE EXTENSION vector` first.
+3. Start at least one `worker`.
+
+To undo: drop the `kb_*` tables and the `pgboss` schema (the migration's header has the statements). Knowledge content is lost; nothing else depends on it.
 
 ## Upgrading to M3c
 

@@ -1,7 +1,7 @@
 # Alert rules for aivoy. Load with `rule_files` in prometheus.yml.
 #
-# The runtime serves these metrics at :$AIVOY_METRICS_PORT/metrics; scrape it
-# as job "aivoy-runtime" (see prometheus.example.yml). The console pushes its
+# The runtime and the worker serve these metrics at :$AIVOY_METRICS_PORT/metrics;
+# scrape them as jobs "aivoy-runtime" and "aivoy-worker" (see prometheus.example.yml). The console pushes its
 # metrics over OTLP; aivoy_cache_invalidation_failed_total arrives through
 # your OpenTelemetry collector's Prometheus exporter under the same name.
 #
@@ -102,6 +102,63 @@ groups:
         annotations:
           summary: "No runtime has run partition maintenance for over an hour"
           description: "Rows will land in the default partitions and retention stops. Check that runtimes are up and maintenance.failed in the logs."
+
+  - name: aivoy-knowledge
+    rules:
+      - alert: AivoyWorkerDown
+        expr: up{job="aivoy-worker"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "aivoy worker {{ $labels.instance }} is not answering scrapes"
+          description: "Uploads and crawls wait until a worker runs. Answers keep using what is already indexed. Check the process, its /api/health and its logs."
+
+      - alert: AivoyKnowledgeQueueStalled
+        expr: max(aivoy_kb_queue_lag_seconds) > 600
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The oldest knowledge job has waited {{ $value | humanizeDuration }}"
+          description: "Workers cannot keep up or are stuck. Add workers, raise AIVOY_WORKER_CONCURRENCY, or look for job.failed in the worker logs."
+
+      - alert: AivoyIngestionFailureRateHigh
+        # Counts attempts, so an outage shows before documents run out of retries. Files aivoy cannot read are not failures.
+        expr: |
+          (
+            sum(increase(aivoy_kb_jobs_total{job="kb.ingest", outcome="failed"}[15m]))
+            / sum(increase(aivoy_kb_jobs_total{job="kb.ingest"}[15m]))
+          ) > 0.2
+          and sum(increase(aivoy_kb_jobs_total{job="kb.ingest", outcome="failed"}[15m])) > 3
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of document jobs are failing"
+          description: "Look for job.failed in the worker logs; check the embedding provider's status, the database and S3."
+
+      - alert: AivoyEmbeddingCredentialRejected
+        expr: sum by (provider) (increase(aivoy_llm_embedding_calls_total{outcome="auth_failed"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }} refused a credential used for embeddings"
+          description: "An API key was revoked, expired or ran out of credit. Documents using it fail until it is fixed; then press Try again on them under Knowledge."
+
+      - alert: AivoyKnowledgeUpkeepFailing
+        expr: sum by (job) (increase(aivoy_kb_jobs_total{job=~"kb.resync|kb.cleanup", outcome="failed"}[1h])) >= 2
+        labels: { severity: warning }
+        annotations:
+          summary: "The {{ $labels.job }} job keeps failing"
+          description: "kb.resync starts scheduled crawls; kb.cleanup deletes files nothing uses any more, from S3 too. See job.failed in the worker logs."
+
+      - alert: AivoyKnowledgeUpkeepNotRunning
+        # Both jobs run every 10 minutes on one of the workers.
+        expr: |
+          (count(sum by (job) (increase(aivoy_kb_jobs_total{job=~"kb.resync|kb.cleanup"}[1h])) > 0) or vector(0)) < 2
+          and on() (sum(up{job="aivoy-worker"}) > 0)
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "Scheduled knowledge jobs have not run for over an hour"
+          description: "Websites are not crawled again and deleted files stay in storage. Restart the workers and look for queue.error in their logs."
 
   - name: aivoy-security
     rules:

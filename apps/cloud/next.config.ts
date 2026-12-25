@@ -9,7 +9,14 @@ loadEnvFiles(repoRoot);
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ['@aivoy/bus', '@aivoy/config', '@aivoy/core', '@aivoy/db', '@aivoy/container', '@aivoy/observability', '@aivoy/secrets'],
+  transpilePackages: ['@aivoy/bus', '@aivoy/config', '@aivoy/core', '@aivoy/db', '@aivoy/container', '@aivoy/knowledge', '@aivoy/llm', '@aivoy/observability', '@aivoy/runtime-core', '@aivoy/secrets'],
+  // The job queue client. Both are dependencies of this app too, because Next.js loads external packages from here.
+  serverExternalPackages: ['pg-boss', 'pg'],
+  experimental: {
+    // Knowledge uploads are up to 20 MB (MAX_BLOB_BYTES), plus the form around them.
+    serverActions: { bodySizeLimit: '21mb' },
+    middlewareClientMaxBodySize: '21mb',
+  },
   // The OpenTelemetry SDK is reached only from instrumentation-node.ts and
   // loaded only when tracing is on. Its optional auto-instrumentation uses
   // dynamic requires that webpack warns about; aivoy does not use them.

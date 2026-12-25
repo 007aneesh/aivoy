@@ -102,6 +102,17 @@ async function serverOnlyKeysCheck(sql: postgres.Sql): Promise<Check | null> {
   };
 }
 
+/** Without a worker, uploads and crawls wait forever and nothing else shows it. */
+export async function jobQueueCheck(sql: postgres.Sql): Promise<Check> {
+  const [schema] = await sql<{ exists: boolean }[]>`select to_regclass('pgboss.job') is not null as exists`;
+  if (!schema?.exists) return { status: 'fail', label: 'job queue not set up', detail: 'run `pnpm aivoy migrate`' };
+  const [row] = await sql<{ waiting: number; minutes: number }[]>`
+    select count(*)::int as waiting, coalesce(floor(extract(epoch from now() - min(start_after)) / 60), 0)::int as minutes
+    from pgboss.job where name in ('kb.ingest', 'kb.crawl') and state in ('created', 'retry') and start_after < now() - interval '5 minutes'`;
+  if (row?.waiting) return { status: 'warn', label: `${row.waiting} job(s) waiting for up to ${row.minutes} min`, detail: 'start a worker with `pnpm aivoy dev` or `docker run aivoy worker`' };
+  return { status: 'ok', label: 'job queue ready' };
+}
+
 /** The oldest Node release aivoy runs on. The AI SDK and Hono need 22.12. */
 export const MIN_NODE = [22, 12] as const;
 
@@ -111,6 +122,22 @@ export function nodeVersionCheck(version: string): Check {
   return ok
     ? { status: 'ok', label: `Node ${version}` }
     : { status: 'fail', label: `Node ${version}`, detail: `aivoy needs Node ${MIN_NODE.join('.')} or newer` };
+}
+
+/** Knowledge needs pgvector 0.8 (iterative index scans). Migrations stop without it, so this is a failure, not a warning. */
+export function pgvectorCheck(v: { available: string | null; installed: string | null; canCreate: boolean }): Check {
+  const recent = (version: string) => {
+    const [major = 0, minor = 0] = version.split('.').map(Number);
+    return major > 0 || minor >= 8;
+  };
+  const found = v.installed ?? v.available;
+  if (!found) return { status: 'fail', label: 'pgvector not available', detail: 'migrations need it; install pgvector 0.8 or newer, or use the pgvector/pgvector image' };
+  if (!recent(found)) {
+    const upgrade = v.installed && v.available && recent(v.available) ? 'run `ALTER EXTENSION vector UPDATE`' : 'upgrade pgvector on the server';
+    return { status: 'fail', label: `pgvector ${found}`, detail: `aivoy needs 0.8 or newer; ${upgrade}` };
+  }
+  if (!v.installed && !v.canCreate) return { status: 'warn', label: `pgvector ${found} available, not enabled`, detail: 'this role may not create extensions; have an administrator run `CREATE EXTENSION vector` before `aivoy migrate`' };
+  return { status: 'ok', label: `pgvector ${found} ${v.installed ? 'enabled' : 'available'}` };
 }
 
 /** Runs every check and returns them. Never throws. */
@@ -150,8 +177,11 @@ export async function runChecks({ root, env = process.env, checkDocker = dockerR
       const version = `${Math.floor(num / 10000)}`;
       add(num >= 140000 ? { status: 'ok', label: `Postgres ${version} reachable`, detail: redactUrl(database.url) } : { status: 'fail', label: `Postgres ${version}`, detail: 'aivoy needs Postgres 14 or newer' });
 
-      const [vec] = await sql<{ n: number }[]>`select count(*)::int as n from pg_available_extensions where name = 'vector'`;
-      add(vec?.n ? { status: 'ok', label: 'pgvector available' } : { status: 'warn', label: 'pgvector not installed', detail: 'needed for knowledge search (v2 M5); use the pgvector/pgvector image' });
+      const [vec] = await sql<{ available: string | null; installed: string | null; canCreate: boolean }[]>`
+        select (select default_version from pg_available_extensions where name = 'vector') as available,
+               (select extversion from pg_extension where extname = 'vector') as installed,
+               (select rolsuper from pg_roles where rolname = current_user) or has_database_privilege(current_database(), 'CREATE') as "canCreate"`;
+      add(pgvectorCheck(vec ?? { available: null, installed: null, canCreate: false }));
 
       try {
         const status = await migrationStatus(database);
@@ -161,6 +191,7 @@ export async function runChecks({ root, env = process.env, checkDocker = dockerR
           if (secretsCheck) add(secretsCheck);
           const keysCheck = await serverOnlyKeysCheck(sql);
           if (keysCheck) add(keysCheck);
+          add(await jobQueueCheck(sql));
         }
       } catch (e) {
         add({ status: 'fail', label: 'migration status unknown', detail: e instanceof Error ? e.message : String(e) });

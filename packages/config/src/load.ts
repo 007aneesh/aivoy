@@ -71,6 +71,25 @@ export function envToRaw(env: Env): Record<string, unknown> {
         runStepsDays: v('AIVOY_RUN_STEPS_RETENTION_DAYS'),
       },
     },
+    worker: {
+      port: v('AIVOY_WORKER_PORT'),
+      metricsPort: v('AIVOY_WORKER_METRICS_PORT'),
+      concurrency: v('AIVOY_WORKER_CONCURRENCY'),
+      drainTimeoutMs: v('AIVOY_WORKER_DRAIN_MS'),
+      crawlAllowPrivate: v('AIVOY_CRAWL_ALLOW_PRIVATE'),
+    },
+    storage: {
+      // Any S3 variable turns S3 on, so a half-finished setup fails at startup instead of silently using Postgres.
+      s3: ['AIVOY_S3_BUCKET', 'AIVOY_S3_ENDPOINT', 'AIVOY_S3_ACCESS_KEY_ID', 'AIVOY_S3_SECRET_ACCESS_KEY'].some(v)
+        ? {
+            bucket: v('AIVOY_S3_BUCKET'),
+            endpoint: v('AIVOY_S3_ENDPOINT'),
+            region: v('AIVOY_S3_REGION'),
+            accessKeyId: v('AIVOY_S3_ACCESS_KEY_ID'),
+            secretAccessKey: v('AIVOY_S3_SECRET_ACCESS_KEY'),
+          }
+        : undefined,
+    },
   };
 }
 

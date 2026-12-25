@@ -168,13 +168,20 @@ jobs:
           curl -sf -o /dev/null localhost:3030/embed/loader.js
           # The console forwards /embed/v1/* to the runtime: an unauthenticated call gets the runtime's 401.
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3030/embed/v1/config)" = 401
-          for c in runtime console; do
+          docker run -d --name worker --network host --env-file ci.env aivoy:ci worker
+          for i in $(seq 1 30); do curl -sf localhost:3050/api/live && break; sleep 1; done
+          curl -sf localhost:3050/api/health
+          docker exec worker test -s /app/worker/parse-thread.mjs
+          for c in runtime console worker; do
             for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] && break; sleep 2; done
             [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] || { echo "::error::$c health check is not healthy"; exit 1; }
           done
           docker stop -t 30 runtime
           docker logs runtime 2>&1 | grep -q '"msg":"container.stopped"'
+          docker stop -t 35 worker
+          docker logs worker 2>&1 | grep -q '"msg":"container.stopped"'
       - if: failure()
         run: |
           docker logs runtime || true
           docker logs console || true
+          docker logs worker || true

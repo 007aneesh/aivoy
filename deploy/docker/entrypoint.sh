@@ -26,11 +26,11 @@ case "$role" in
     exec node /app/cli/aivoy.mjs "$@"
     ;;
   worker)
-    echo "aivoy: the '$role' role arrives in a later v2 milestone (see docs/architecture/v2.md §22)." >&2
-    exit 64
+    echo "${AIVOY_WORKER_PORT:-3050}" > /tmp/aivoy-port
+    exec node /app/worker/worker.mjs "$@"
     ;;
   *)
-    echo "aivoy: unknown role '$role'. Roles: console, runtime, migrate, doctor, cli." >&2
+    echo "aivoy: unknown role '$role'. Roles: console, runtime, worker, migrate, doctor, cli." >&2
     exit 64
     ;;
 esac

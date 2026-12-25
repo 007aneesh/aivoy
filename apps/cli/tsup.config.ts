@@ -12,7 +12,8 @@ export default defineConfig({
   clean: true,
   splitting: false,
   noExternal: [/.*/],
-  external: [/^@opentelemetry\/(sdk-node|exporter-trace-otlp-http|sdk-trace-base|resources|semantic-conventions)/],
+  // `pg-native` is an optional driver that `pg` looks for and does without.
+  external: ['pg-native', /^@opentelemetry\/(sdk-node|exporter-trace-otlp-http|sdk-trace-base|resources|semantic-conventions)/],
   banner: {
     js: "#!/usr/bin/env node\nimport { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
   },

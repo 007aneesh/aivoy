@@ -1,0 +1,35 @@
+{
+  "name": "@aivoy/knowledge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./worker": "./src/worker.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aivoy/config": "workspace:*",
+    "@aivoy/db": "workspace:*",
+    "@aivoy/llm": "workspace:*",
+    "@aivoy/observability": "workspace:*",
+    "@opentelemetry/api": "~1.9.0",
+    "aws4fetch": "^1.0.20",
+    "cheerio": "^1.2.0",
+    "drizzle-orm": "^0.36.4",
+    "mammoth": "^1.13.1",
+    "pg-boss": "^12.43.0",
+    "robots-parser": "^3.1.2",
+    "turndown": "^7.2.5",
+    "undici": "^7.30.5",
+    "unpdf": "^3.1.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/turndown": "^5.0.6",
+    "postgres": "^3.4.5"
+  }
+}

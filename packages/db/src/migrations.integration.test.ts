@@ -157,3 +157,31 @@ describe.skipIf(!url)('migration 0007 on an M3a database with data', () => {
     }
   });
 });
+
+describe.skipIf(!url)('knowledge tables (migration 0008)', () => {
+  it('searches by vector and keeps a credential in use, but lets an organization go with everything it owns', async () => {
+    const sql = postgres(cfg.url, { max: 1, onnotice: () => {} });
+    const vec = (i: number) => `[${Array.from({ length: 1536 }, (_, n) => (n === i ? 1 : 0)).join(',')}]`;
+    try {
+      const [org] = await sql`insert into organizations (name, webhook_signing_secret) values ('KB', 'x') returning id`;
+      const [cred] = await sql`insert into provider_credentials (organization_id, provider, label, encrypted_key, model) values (${org!.id}, 'openai', 'k', 'x', 'm') returning id`;
+      const [col] = await sql`insert into kb_collections (organization_id, name, embedding_credential_id, embedding_model) values (${org!.id}, 'Docs', ${cred!.id}, 'text-embedding-3-small') returning id`;
+      const [src] = await sql`insert into kb_sources (organization_id, collection_id, type, name) values (${org!.id}, ${col!.id}, 'upload', 'Files') returning id`;
+      const [blob] = await sql`insert into kb_blobs (organization_id, sha256, size_bytes, storage, data) values (${org!.id}, 'h', 1, 'postgres', '\\x00') returning id`;
+      const [doc] = await sql`insert into kb_documents (organization_id, collection_id, source_id, uri, title, mime_type, blob_id) values (${org!.id}, ${col!.id}, ${src!.id}, 'a.md', 'A', 'text/markdown', ${blob!.id}) returning id`;
+      for (const i of [0, 1]) {
+        await sql`insert into kb_chunks (organization_id, collection_id, document_id, position, heading_path, content, content_hash, tokens, embedding, search)
+          values (${org!.id}, ${col!.id}, ${doc!.id}, ${i}, '[]', ${`chunk ${i}`}, ${`h${i}`}, 2, ${vec(i)}::vector, to_tsvector('english', ${`chunk ${i}`}))`;
+      }
+      const [nearest] = await sql`select content from kb_chunks where collection_id = ${col!.id} order by embedding <=> ${vec(1)}::vector limit 1`;
+      expect(nearest!.content).toBe('chunk 1');
+
+      await expect(sql`delete from provider_credentials where id = ${cred!.id}`).rejects.toThrow(/foreign key/);
+      await sql`delete from organizations where id = ${org!.id}`;
+      const [left] = await sql`select (select count(*)::int from kb_chunks) as chunks, (select count(*)::int from kb_documents) as documents, (select count(*)::int from kb_blobs) as blobs`;
+      expect(left).toEqual({ chunks: 0, documents: 0, blobs: 0 });
+    } finally {
+      await sql.end();
+    }
+  });
+});

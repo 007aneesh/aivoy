@@ -9,6 +9,7 @@ export const ACTIONS = [
   'limits.manage',
   'webhook_secret.rotate',
   'assistant.edit',
+  'knowledge.edit',
   'release.development',
   'release.production',
   'playground.use',
@@ -32,6 +33,8 @@ const MATRIX: Record<Action, readonly Role[]> = {
   'limits.manage': ['owner', 'admin'],
   'webhook_secret.rotate': ['owner', 'admin'],
   'assistant.edit': ['owner', 'admin', 'editor'],
+  // Collections, sources and documents. Creating a collection uses a credential but never reveals it.
+  'knowledge.edit': ['owner', 'admin', 'editor'],
   'release.development': ['owner', 'admin', 'editor'],
   'release.production': ['owner', 'admin'],
   'playground.use': ['owner', 'admin', 'editor'],

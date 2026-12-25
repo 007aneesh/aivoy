@@ -255,3 +255,144 @@ tests:
             exp_annotations:
               summary: "The console could not publish key cache invalidations"
               description: "Runtimes serve stale keys or settings for up to their cache TTL (30 s to 5 min). Check the bus: Postgres or Redis reachability from the console."
+
+  - name: worker down
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-worker", instance="w-1"}'
+        values: '1 1 0 0 0 0'
+      - series: 'up{job="aivoy-worker", instance="w-2"}'
+        values: '1 1 1 1 1 1'
+    alert_rule_test:
+      - { eval_time: 3m, alertname: AivoyWorkerDown, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: AivoyWorkerDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: aivoy-worker, instance: w-1 }
+            exp_annotations:
+              summary: "aivoy worker w-1 is not answering scrapes"
+              description: "Uploads and crawls wait until a worker runs. Answers keep using what is already indexed. Check the process, its /api/health and its logs."
+
+  - name: knowledge queue stalled counts the queue once however many workers report it
+    interval: 1m
+    input_series:
+      - series: 'aivoy_kb_queue_lag_seconds{instance="w-1"}'
+        values: '400x10 900x10'
+      - series: 'aivoy_kb_queue_lag_seconds{instance="w-2"}'
+        values: '400x10 900x10'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: AivoyKnowledgeQueueStalled, exp_alerts: [] }
+      - eval_time: 18m
+        alertname: AivoyKnowledgeQueueStalled
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The oldest knowledge job has waited 15m 0s"
+              description: "Workers cannot keep up or are stuck. Add workers, raise AIVOY_WORKER_CONCURRENCY, or look for job.failed in the worker logs."
+
+  - name: ingestion failure rate
+    interval: 1m
+    input_series:
+      - series: 'aivoy_kb_jobs_total{job="kb.ingest", outcome="ok"}'
+        values: '0+1x30'
+      - series: 'aivoy_kb_jobs_total{job="kb.ingest", outcome="failed"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AivoyIngestionFailureRateHigh
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "50% of document jobs are failing"
+              description: "Look for job.failed in the worker logs; check the embedding provider's status, the database and S3."
+
+  - name: one failed ingestion, or a customer website that is down, is not an outage
+    interval: 1m
+    input_series:
+      - series: 'aivoy_kb_jobs_total{job="kb.ingest", outcome="ok"}'
+        values: '0x30'
+      - series: 'aivoy_kb_jobs_total{job="kb.ingest", outcome="failed"}'
+        values: '0x5 1x25'
+      - series: 'aivoy_kb_jobs_total{job="kb.crawl", outcome="failed"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - { eval_time: 15m, alertname: AivoyIngestionFailureRateHigh, exp_alerts: [] }
+
+  - name: a single refused embedding credential alerts because the worker reports zero first
+    interval: 1m
+    input_series:
+      - series: 'aivoy_llm_embedding_calls_total{provider="openai", outcome="auth_failed"}'
+        values: '0 0 0 1 1 1'
+      - series: 'aivoy_llm_embedding_calls_total{provider="gemini", outcome="auth_failed"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AivoyEmbeddingCredentialRejected
+        exp_alerts:
+          - exp_labels: { severity: critical, provider: openai }
+            exp_annotations:
+              summary: "openai refused a credential used for embeddings"
+              description: "An API key was revoked, expired or ran out of credit. Documents using it fail until it is fixed; then press Try again on them under Knowledge."
+
+  - name: without the zero the same refusal would go unnoticed
+    interval: 1m
+    input_series:
+      - series: 'aivoy_llm_embedding_calls_total{provider="openai", outcome="auth_failed"}'
+        values: '_ _ _ 1 1 1'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: AivoyEmbeddingCredentialRejected, exp_alerts: [] }
+
+  - name: cleanup fails while resync works
+    interval: 1m
+    input_series:
+      - series: 'aivoy_kb_jobs_total{job="kb.cleanup", outcome="failed"}'
+        values: '0x9 1x9 2x9 3x9 4x30'
+      - series: 'aivoy_kb_jobs_total{job="kb.resync", outcome="failed"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AivoyKnowledgeUpkeepFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, job: kb.cleanup }
+            exp_annotations:
+              summary: "The kb.cleanup job keeps failing"
+              description: "kb.resync starts scheduled crawls; kb.cleanup deletes files nothing uses any more, from S3 too. See job.failed in the worker logs."
+
+  - name: one scheduled job stops while the other runs
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-worker", instance="w-1"}'
+        values: '1x150'
+      - series: 'aivoy_kb_jobs_total{job="kb.cleanup", outcome="ok"}'
+        values: '0+0.1x150'
+      - series: 'aivoy_kb_jobs_total{job="kb.resync", outcome="ok"}'
+        values: '0x150'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AivoyKnowledgeUpkeepNotRunning
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Scheduled knowledge jobs have not run for over an hour"
+              description: "Websites are not crawled again and deleted files stay in storage. Restart the workers and look for queue.error in their logs."
+
+  - name: both scheduled jobs run
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-worker", instance="w-1"}'
+        values: '1x150'
+      - series: 'aivoy_kb_jobs_total{job="kb.cleanup", outcome="ok"}'
+        values: '0+0.1x150'
+      - series: 'aivoy_kb_jobs_total{job="kb.resync", outcome="ok"}'
+        values: '0+0.1x150'
+    alert_rule_test:
+      - { eval_time: 2h, alertname: AivoyKnowledgeUpkeepNotRunning, exp_alerts: [] }
+
+  - name: an install without a worker gets no knowledge alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="aivoy-runtime", instance="rt-1"}'
+        values: '1x150'
+    alert_rule_test:
+      - { eval_time: 2h, alertname: AivoyKnowledgeUpkeepNotRunning, exp_alerts: [] }
+      - { eval_time: 2h, alertname: AivoyWorkerDown, exp_alerts: [] }
