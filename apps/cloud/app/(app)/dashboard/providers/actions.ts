@@ -2,10 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { and, eq } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { sealSecret } from '@/lib/crypto';
-import { requireTenant } from '@/lib/auth-gate';
+import { runAction, type ActionResult } from '@/lib/actions';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import { createCredential, deleteCredential } from '@/lib/services';
 
 const ProviderEnum = z.enum(['openai', 'anthropic', 'gemini', 'grok', 'groq']);
 
@@ -31,49 +31,41 @@ const Schema = z.object({
     .or(z.literal('').transform(() => undefined)),
 });
 
-export async function createProvider(formData: FormData) {
-  const tenant = await requireTenant();
-  const parsed = Schema.parse({
-    provider: formData.get('provider'),
-    label: formData.get('label'),
-    apiKey: formData.get('apiKey'),
-    model: formData.get('model'),
-    baseUrl: formData.get('baseUrl') || undefined,
+export async function createProvider(formData: FormData): Promise<ActionResult> {
+  return runAction('credential.create', async () => {
+    const { actor } = await requireSession();
+    const parsed = Schema.parse({
+      provider: formData.get('provider'),
+      label: formData.get('label'),
+      apiKey: formData.get('apiKey'),
+      model: formData.get('model'),
+      baseUrl: formData.get('baseUrl') || undefined,
+    });
+
+    // Map "groq" UI choice to underlying openai provider with the Groq base URL.
+    const dbProvider = parsed.provider === 'groq' ? 'openai' : parsed.provider;
+    const baseUrl = parsed.baseUrl ?? PROVIDER_BASE_URLS[parsed.provider] ?? null;
+
+    const { db, keys } = getContainer();
+    await createCredential(db, keys, actor, {
+      provider: dbProvider,
+      label: `${parsed.label}${parsed.provider === 'groq' ? ' (Groq)' : ''}`,
+      apiKey: parsed.apiKey,
+      model: parsed.model,
+      baseUrl,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
   });
-
-  // Map "groq" UI choice to underlying openai provider with the Groq base URL.
-  const dbProvider = parsed.provider === 'groq' ? 'openai' : parsed.provider;
-  const baseUrl =
-    parsed.baseUrl ?? PROVIDER_BASE_URLS[parsed.provider] ?? null;
-
-  const encryptedKey = await sealSecret(parsed.apiKey);
-
-  await db.insert(schema.providerCredentials).values({
-    tenantId: tenant.id,
-    provider: dbProvider,
-    label: `${parsed.label}${parsed.provider === 'groq' ? ' (Groq)' : ''}`,
-    encryptedKey,
-    model: parsed.model,
-    baseUrl,
-  });
-
-  revalidatePath('/dashboard/providers');
-  revalidatePath('/dashboard/assistant');
 }
 
-export async function deleteProvider(formData: FormData) {
-  const tenant = await requireTenant();
-  const id = z.string().uuid().parse(formData.get('id'));
-
-  await db
-    .delete(schema.providerCredentials)
-    .where(
-      and(
-        eq(schema.providerCredentials.id, id),
-        eq(schema.providerCredentials.tenantId, tenant.id),
-      ),
-    );
-
-  revalidatePath('/dashboard/providers');
-  revalidatePath('/dashboard/assistant');
+export async function deleteProvider(formData: FormData): Promise<ActionResult> {
+  return runAction('credential.delete', async () => {
+    const { actor } = await requireSession();
+    const id = z.string().uuid().parse(formData.get('id'));
+    await deleteCredential(getContainer().db, actor, id);
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
+  });
 }

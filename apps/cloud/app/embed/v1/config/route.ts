@@ -9,8 +9,7 @@
  * going to see anyway.
  */
 import { NextResponse, type NextRequest } from 'next/server';
-import { eq } from 'drizzle-orm';
-import { db, schema } from '@/db';
+import { getContainer } from '@/lib/container';
 import { ChatAuthError, loadChatContext } from '@/lib/chat/tokenContext';
 
 export const runtime = 'nodejs';
@@ -26,12 +25,13 @@ export async function OPTIONS(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const origin = req.headers.get('origin');
 
-  // Reuse the chat-context loader to keep token + origin enforcement in
-  // exactly one place. We don't actually need the credential or tools here,
-  // but the auth side-effects (revoked, origin) are exactly what we want.
+  // Reuse the chat-context loader so key and origin checks live in one
+  // place, and so the widget shows exactly what the environment published.
+  // The credential is not decrypted: this route never calls a model.
+  const { db, keys } = getContainer();
   let ctx;
   try {
-    ctx = await loadChatContext(req.headers.get('authorization'), origin);
+    ctx = await loadChatContext(db, keys, req.headers.get('authorization'), origin, { decrypt: false });
   } catch (e) {
     if (e instanceof ChatAuthError) {
       return jsonError(e.status, e.message, origin);
@@ -39,24 +39,20 @@ export async function GET(req: NextRequest) {
     return jsonError(500, e instanceof Error ? e.message : 'Internal error', origin);
   }
 
-  const [assistant] = await db
-    .select()
-    .from(schema.assistants)
-    .where(eq(schema.assistants.tenantId, ctx.tenant.id))
-    .limit(1);
-
+  const { persona, ui } = ctx.snapshot;
   return NextResponse.json(
     {
       assistant: {
-        name: assistant?.name ?? 'Ask Aivoy',
-        avatarUrl: assistant?.avatarUrl ?? null,
-        greeting: assistant?.greeting ?? null,
-        suggestedPrompts: assistant?.suggestedPrompts ?? [],
-        theme: assistant?.theme ?? {},
-        // Browser-capability tools the widget should auto-mount for this
-        // tenant. Names match `standalone-tools.ts` BUILTINS keys.
-        enabledClientTools: assistant?.enabledClientTools ?? [],
+        name: persona.name,
+        avatarUrl: persona.avatarUrl,
+        greeting: persona.greeting,
+        suggestedPrompts: persona.suggestedPrompts,
+        theme: ui.theme,
+        // Browser-capability tools the widget should auto-mount. Names match
+        // `standalone-tools.ts` BUILTINS keys.
+        enabledClientTools: ui.enabledClientTools,
       },
+      release: { environment: ctx.environment.slug, version: ctx.release.version },
     },
     { headers: corsHeaders(origin) },
   );

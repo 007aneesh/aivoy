@@ -2,12 +2,19 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { and, eq } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { requireTenant } from '@/lib/auth-gate';
+import { runAction, type ActionResult } from '@/lib/actions';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import { saveDraft } from '@/lib/services';
 
+/** Trimmed text; blank or missing becomes undefined so the draft stores null. */
 const optionalString = (max: number) =>
-  z.string().trim().max(max).optional().or(z.literal('').transform(() => undefined));
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((s) => (s ? s : undefined));
 
 /** Empty → undefined; accepts http(s) URLs and bare domains (normalized to https://…). */
 function tryParseHttpUrl(raw: string): string | null {
@@ -74,55 +81,38 @@ const Schema = z.object({
   themePosition: z.enum(['bottom-right', 'bottom-left']).optional(),
 });
 
-export async function saveAssistant(formData: FormData) {
-  const tenant = await requireTenant();
-  const parsed = Schema.parse({
-    name: formData.get('name'),
-    greeting: formData.get('greeting'),
-    systemPrompt: formData.get('systemPrompt'),
-    suggestedPrompts: formData.get('suggestedPrompts'),
-    providerCredentialId: formData.get('providerCredentialId') || undefined,
-    avatarUrl: formData.get('avatarUrl'),
-    themeAccent: formData.get('themeAccent'),
-    themeMode: formData.get('themeMode') || undefined,
-    themePosition: formData.get('themePosition') || undefined,
+/** Saves the draft. Live chat changes only when someone publishes it. */
+export async function saveAssistant(formData: FormData): Promise<ActionResult> {
+  return runAction('assistant.save', async () => {
+    const { actor } = await requireSession();
+    const parsed = Schema.parse({
+      name: formData.get('name'),
+      greeting: formData.get('greeting'),
+      systemPrompt: formData.get('systemPrompt'),
+      suggestedPrompts: formData.get('suggestedPrompts'),
+      providerCredentialId: formData.get('providerCredentialId') || undefined,
+      avatarUrl: formData.get('avatarUrl'),
+      themeAccent: formData.get('themeAccent'),
+      themeMode: formData.get('themeMode') || undefined,
+      themePosition: formData.get('themePosition') || undefined,
+    });
+
+    const theme: Record<string, unknown> = {};
+    if (parsed.themeAccent) theme.accent = parsed.themeAccent;
+    if (parsed.themeMode) theme.mode = parsed.themeMode;
+    if (parsed.themePosition) theme.position = parsed.themePosition;
+
+    await saveDraft(getContainer().db, actor, {
+      name: parsed.name,
+      greeting: parsed.greeting ?? null,
+      systemPrompt: parsed.systemPrompt ?? null,
+      suggestedPrompts: parsed.suggestedPrompts,
+      providerCredentialId: parsed.providerCredentialId ?? null,
+      avatarUrl: parsed.avatarUrl ?? null,
+      theme,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
   });
-
-  if (parsed.providerCredentialId) {
-    const [cred] = await db
-      .select({ id: schema.providerCredentials.id })
-      .from(schema.providerCredentials)
-      .where(
-        and(
-          eq(schema.providerCredentials.id, parsed.providerCredentialId),
-          eq(schema.providerCredentials.tenantId, tenant.id),
-        ),
-      )
-      .limit(1);
-    if (!cred) throw new Error('Provider credential not found');
-  }
-
-  const theme: Record<string, unknown> = {};
-  if (parsed.themeAccent)   theme.accent   = parsed.themeAccent;
-  if (parsed.themeMode)     theme.mode     = parsed.themeMode;
-  if (parsed.themePosition) theme.position = parsed.themePosition;
-
-  const row = {
-    tenantId: tenant.id,
-    name: parsed.name,
-    greeting: parsed.greeting ?? null,
-    systemPrompt: parsed.systemPrompt ?? null,
-    suggestedPrompts: parsed.suggestedPrompts,
-    providerCredentialId: parsed.providerCredentialId ?? null,
-    avatarUrl: parsed.avatarUrl ?? null,
-    theme,
-  };
-
-  await db
-    .insert(schema.assistants)
-    .values(row)
-    .onConflictDoUpdate({ target: schema.assistants.tenantId, set: row });
-
-  revalidatePath('/dashboard/assistant');
-  revalidatePath('/dashboard');
 }

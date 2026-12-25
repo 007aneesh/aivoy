@@ -1,4 +1,5 @@
-import { requireTenant } from '@/lib/auth-gate';
+import { requireSession } from '@/lib/auth/session';
+import { can } from '@/lib/services';
 import { loadUsage } from '@/lib/usage';
 import { Badge, Empty, PageHeader, Section } from '@/components/ui';
 import { UsageChart } from './UsageChart';
@@ -6,14 +7,15 @@ import { UsageChart } from './UsageChart';
 export const dynamic = 'force-dynamic';
 
 export default async function UsagePage() {
-  const tenant = await requireTenant();
-  const { summary, perToken, recent } = await loadUsage(tenant.id);
+  const { actor } = await requireSession();
+  can(actor, 'usage.read');
+  const { summary, perToken, recent } = await loadUsage(actor.organizationId);
 
   return (
     <div>
       <PageHeader
         title="Usage"
-        description="Per-token message volume, token spend, and tool-call counts."
+        description="Per-key message volume, token spend, and tool-call counts."
       />
 
       <div
@@ -46,9 +48,9 @@ export default async function UsagePage() {
         <UsageChart data={summary.last30Days.series} />
       </Section>
 
-      <Section title="Per-token usage this month">
+      <Section title="Per-key usage this month">
         {perToken.length === 0 ? (
-          <Empty>No tokens yet.</Empty>
+          <Empty>No keys yet.</Empty>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>

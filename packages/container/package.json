@@ -13,6 +13,7 @@
   "dependencies": {
     "@aivoy/config": "workspace:*",
     "@aivoy/db": "workspace:*",
-    "@aivoy/observability": "workspace:*"
+    "@aivoy/observability": "workspace:*",
+    "@aivoy/secrets": "workspace:*"
   }
 }

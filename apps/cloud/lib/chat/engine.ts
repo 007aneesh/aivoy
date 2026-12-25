@@ -1,4 +1,4 @@
-import type { Assistant } from '@aivoy/db/schema';
+import type { AssistantSnapshot } from '@aivoy/core';
 import type {
   ChatContext,
   ClientToolDef,
@@ -40,7 +40,7 @@ export async function* runTurn(
   input: RunTurnInput,
 ): AsyncGenerator<ServerChunk, RunTurnTotals> {
   const { ctx, messages, clientTools, requestId, signal } = input;
-  const system = buildSystemPrompt(ctx.assistant);
+  const system = buildSystemPrompt(ctx.snapshot.persona);
 
   // Convert wire messages to provider-shape. The widget can now send
   // assistant turns with toolCalls (when resuming after a client tool ran)
@@ -80,7 +80,7 @@ export async function* runTurn(
   ];
 
   const totals: RunTurnTotals = { inputTokens: 0, outputTokens: 0, toolCallCount: 0 };
-  const perTurnCap = ctx.token.perTurnTokenCap ?? null;
+  const perTurnCap = ctx.key.perTurnTokenCap ?? null;
   let budgetExceeded = false;
   const overBudget = () =>
     perTurnCap != null && totals.inputTokens + totals.outputTokens >= perTurnCap;
@@ -199,8 +199,8 @@ export async function* runTurn(
     } else {
       log.warn('chat.tool_leak_suppressed', {
         requestId,
-        tenantId: ctx.tenant.id,
-        tokenId: ctx.token.id,
+        organizationId: ctx.organization.id,
+        keyId: ctx.key.id,
         sample: assistantText.slice(0, 200),
       });
       // Drop anything we were holding back — the empty-turn retry path
@@ -229,8 +229,8 @@ export async function* runTurn(
       if (assistantText.trim().length === 0) {
         log.warn('chat.empty_turn_retry', {
           requestId,
-          tenantId: ctx.tenant.id,
-          tokenId: ctx.token.id,
+          organizationId: ctx.organization.id,
+          keyId: ctx.key.id,
         });
         const retry = streamProvider(ctx.credential, {
           apiKey: ctx.apiKey,
@@ -378,16 +378,17 @@ export async function* runTurn(
             tool,
             first.args,
             {
-              tenantId: ctx.tenant.id,
-              tokenId: ctx.token.id,
-              signingSecret: ctx.tenant.webhookSigningSecret,
+              // Webhook payload field names are a public contract; values are v2 ids.
+              tenantId: ctx.organization.id,
+              tokenId: ctx.key.id,
+              signingSecret: ctx.organization.webhookSigningSecret,
               requestId,
             },
             signal,
           );
           log.info('chat.tool_invoke', {
             requestId,
-            tenantId: ctx.tenant.id,
+            organizationId: ctx.organization.id,
             tool: first.name,
             httpStatus: out.status,
             ok: out.ok,
@@ -533,20 +534,20 @@ function summarizeForLLM(result: unknown): unknown {
   return result;
 }
 
-function buildSystemPrompt(assistant: Assistant | null): string {
+function buildSystemPrompt(persona: AssistantSnapshot['persona']): string {
   const lines: string[] = [];
-  const name = assistant?.name ?? 'Ask Aivoy';
+  const name = persona.name;
   // Minimal core prompt — domain-specific guidance (location, price, etc.)
-  // belongs in the tenant's `assistant.systemPrompt` field, NOT here. Every
+  // belongs in the published `persona.instructions`, NOT here. Every
   // word here costs tokens on every turn for every tenant.
   lines.push(
     `You are ${name}. Be concise. Use tools for real data; don't fabricate. ` +
       'Use the structured tool_calls field — never emit tool calls as text. ' +
       'Use only the exact tool names you have access to.',
   );
-  if (assistant?.systemPrompt) {
+  if (persona.instructions) {
     lines.push('\n--- Additional instructions ---');
-    lines.push(assistant.systemPrompt);
+    lines.push(persona.instructions);
   }
   return lines.join('\n');
 }

@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
-import { db, schema } from '@/db';
+import { schema } from '@aivoy/db';
+import { getContainer } from '@/lib/container';
 
 export interface UsageSummary {
   thisMonth: {
@@ -35,11 +36,12 @@ export interface RecentEvent {
   tokenLabel: string;
 }
 
-export async function loadUsage(tenantId: string): Promise<{
+export async function loadUsage(organizationId: string): Promise<{
   summary: UsageSummary;
   perToken: TokenUsageRow[];
   recent: RecentEvent[];
 }> {
+  const { db } = getContainer();
   const startOfMonth = sql`date_trunc('month', now())`;
   const thirtyDaysAgo = sql`now() - interval '30 days'`;
 
@@ -54,7 +56,7 @@ export async function loadUsage(tenantId: string): Promise<{
     .from(schema.usageEvents)
     .where(
       and(
-        eq(schema.usageEvents.tenantId, tenantId),
+        eq(schema.usageEvents.organizationId, organizationId),
         gte(schema.usageEvents.createdAt, startOfMonth),
       ),
     );
@@ -69,7 +71,7 @@ export async function loadUsage(tenantId: string): Promise<{
     .from(schema.usageEvents)
     .where(
       and(
-        eq(schema.usageEvents.tenantId, tenantId),
+        eq(schema.usageEvents.organizationId, organizationId),
         gte(schema.usageEvents.createdAt, thirtyDaysAgo),
       ),
     )
@@ -91,22 +93,22 @@ export async function loadUsage(tenantId: string): Promise<{
   // Per-token usage this month — left join so tokens with 0 messages still appear.
   const perToken = await db
     .select({
-      tokenId: schema.integrationTokens.id,
-      label: schema.integrationTokens.label,
-      publicToken: schema.integrationTokens.publicToken,
-      cap: schema.integrationTokens.monthlyMessageCap,
-      revokedAt: schema.integrationTokens.revokedAt,
-      lastUsedAt: schema.integrationTokens.lastUsedAt,
+      tokenId: schema.publishableKeys.id,
+      label: schema.publishableKeys.label,
+      publicToken: schema.publishableKeys.publicToken,
+      cap: schema.publishableKeys.monthlyMessageCap,
+      revokedAt: schema.publishableKeys.revokedAt,
+      lastUsedAt: schema.publishableKeys.lastUsedAt,
       messages: sql<number>`coalesce(count(${schema.usageEvents.id}) filter (where ${schema.usageEvents.createdAt} >= ${startOfMonth}), 0)::int`,
     })
-    .from(schema.integrationTokens)
+    .from(schema.publishableKeys)
     .leftJoin(
       schema.usageEvents,
-      eq(schema.usageEvents.tokenId, schema.integrationTokens.id),
+      eq(schema.usageEvents.keyId, schema.publishableKeys.id),
     )
-    .where(eq(schema.integrationTokens.tenantId, tenantId))
-    .groupBy(schema.integrationTokens.id)
-    .orderBy(desc(schema.integrationTokens.createdAt));
+    .where(eq(schema.publishableKeys.organizationId, organizationId))
+    .groupBy(schema.publishableKeys.id)
+    .orderBy(desc(schema.publishableKeys.createdAt));
 
   // Recent events (last 20).
   const recent = await db
@@ -118,14 +120,14 @@ export async function loadUsage(tenantId: string): Promise<{
       outputTokens: schema.usageEvents.outputTokens,
       toolCallCount: schema.usageEvents.toolCallCount,
       createdAt: schema.usageEvents.createdAt,
-      tokenLabel: schema.integrationTokens.label,
+      tokenLabel: schema.publishableKeys.label,
     })
     .from(schema.usageEvents)
     .leftJoin(
-      schema.integrationTokens,
-      eq(schema.usageEvents.tokenId, schema.integrationTokens.id),
+      schema.publishableKeys,
+      eq(schema.usageEvents.keyId, schema.publishableKeys.id),
     )
-    .where(eq(schema.usageEvents.tenantId, tenantId))
+    .where(eq(schema.usageEvents.organizationId, organizationId))
     .orderBy(desc(schema.usageEvents.id))
     .limit(20);
 

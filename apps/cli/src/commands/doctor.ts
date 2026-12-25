@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { ConfigError, isLocalDatabaseUrl, loadConfig, redactUrl, type Env } from '@aivoy/config';
 import { migrationStatus } from '@aivoy/db';
+import { createKeyProvider, rewrapStatus } from '@aivoy/secrets';
 import { dockerRunning } from '../exec';
 import type { Output, Status } from '../ui';
 
@@ -39,6 +40,25 @@ function tcpReachable(url: string, timeoutMs = 2000): Promise<boolean> {
     socket.once('timeout', () => done(false));
     socket.once('error', () => done(false));
   });
+}
+
+/**
+ * Reports credentials still sealed the v1 way or wrapped with a retired
+ * master key. Null when the master key is not configured (already reported).
+ */
+async function credentialKeysCheck(sql: postgres.Sql, env: Env): Promise<Check | null> {
+  let keys;
+  try {
+    keys = createKeyProvider(loadConfig({ env, scope: 'secrets' }).secrets);
+  } catch {
+    return null;
+  }
+  const rows = await sql<{ wrappedKey: string | null; keyProvider: string | null; keyId: string | null }[]>`
+    select wrapped_key as "wrappedKey", key_provider as "keyProvider", key_id as "keyId" from provider_credentials`;
+  const { legacy, oldKey } = rewrapStatus(keys, rows);
+  if (legacy + oldKey === 0) return { status: 'ok', label: `credentials use the current master key (${rows.length})` };
+  const parts = [legacy ? `${legacy} legacy` : '', oldKey ? `${oldKey} on a previous master key` : ''].filter(Boolean).join(', ');
+  return { status: 'warn', label: `${legacy + oldKey} credential(s) need rewrapping (${parts})`, detail: 'run `pnpm aivoy secrets rewrap`' };
 }
 
 /** Runs every check and returns them. Never throws. */
@@ -85,6 +105,10 @@ export async function runChecks({ root, env = process.env, checkDocker = dockerR
       try {
         const status = await migrationStatus(database);
         add(status.pending.length === 0 ? { status: 'ok', label: `migrations up to date (${status.applied})` } : { status: 'warn', label: `${status.pending.length} migration(s) pending`, detail: 'run `pnpm aivoy migrate`' });
+        if (status.pending.length === 0) {
+          const secretsCheck = await credentialKeysCheck(sql, env);
+          if (secretsCheck) add(secretsCheck);
+        }
       } catch (e) {
         add({ status: 'fail', label: 'migration status unknown', detail: e instanceof Error ? e.message : String(e) });
       }

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input, Textarea } from '@/components/ui';
+import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
 import { createToken } from './actions';
 
 export function AddTokenForm() {
@@ -15,7 +16,7 @@ export function AddTokenForm() {
         startTransition(async () => {
           setError(null);
           try {
-            await createToken(fd);
+            unwrap(await createToken(fd));
             (document.getElementById('add-token-form') as HTMLFormElement | null)?.reset();
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to create');
@@ -35,6 +36,12 @@ export function AddTokenForm() {
           <Input name="monthlyCap" type="number" min="1" placeholder="(unlimited)" />
         </Field>
       </div>
+      <Field label="Environment" hint="Which published version this key serves. Use Development keys on staging sites.">
+        <Select name="environment" defaultValue="production">
+          <option value="production">Production</option>
+          <option value="development">Development</option>
+        </Select>
+      </Field>
       <Field
         label="Allowed origins"
         hint="One per line, or comma-separated. Browser requests with a different Origin header are rejected."

@@ -6,7 +6,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { and, eq, sql } from 'drizzle-orm';
-import { db, schema } from '@/db';
+import { schema } from '@aivoy/db';
+import { getContainer } from '@/lib/container';
 import { ChatAuthError, loadChatContext } from '@/lib/chat/tokenContext';
 import { runTurn } from '@/lib/chat/engine';
 import { checkTokenRateLimit, checkTokenDailyBudget } from '@/lib/chat/rateLimit';
@@ -70,9 +71,10 @@ export async function POST(req: NextRequest) {
     return jsonError(400, e instanceof Error ? e.message : 'Invalid request body', origin);
   }
 
+  const { db, keys } = getContainer();
   let ctx;
   try {
-    ctx = await loadChatContext(req.headers.get('authorization'), origin);
+    ctx = await loadChatContext(db, keys, req.headers.get('authorization'), origin);
   } catch (e) {
     if (e instanceof ChatAuthError) {
       return jsonError(e.status, e.message, origin);
@@ -82,14 +84,14 @@ export async function POST(req: NextRequest) {
 
   // Rate limit: per-token monthly message cap. Reject before we hit the LLM.
   const rateLimit = await checkTokenRateLimit(
-    ctx.token.id,
-    ctx.tenant.id,
-    ctx.token.monthlyMessageCap,
+    ctx.key.id,
+    ctx.organization.id,
+    ctx.key.monthlyMessageCap,
   );
   const rateLimitHeaders: Record<string, string> = {
-    'X-RateLimit-Limit': ctx.token.monthlyMessageCap?.toString() ?? 'unlimited',
+    'X-RateLimit-Limit': ctx.key.monthlyMessageCap?.toString() ?? 'unlimited',
     'X-RateLimit-Remaining':
-      ctx.token.monthlyMessageCap == null
+      ctx.key.monthlyMessageCap == null
         ? 'unlimited'
         : Math.max(0, rateLimit.remaining).toString(),
     'X-RateLimit-Reset': rateLimit.resetAt.toString(),
@@ -98,9 +100,9 @@ export async function POST(req: NextRequest) {
   // operators want to cap *spend* (which scales with tokens) rather than
   // raw turn count.
   const dailyBudget = await checkTokenDailyBudget(
-    ctx.token.id,
-    ctx.tenant.id,
-    ctx.token.dailyTokenCap,
+    ctx.key.id,
+    ctx.organization.id,
+    ctx.key.dailyTokenCap,
   );
   if (dailyBudget.exceeded) {
     return new NextResponse(
@@ -197,8 +199,10 @@ export async function POST(req: NextRequest) {
 
       log.info('chat.turn', {
         requestId,
-        tenantId: ctx.tenant.id,
-        tokenId: ctx.token.id,
+        organizationId: ctx.organization.id,
+        keyId: ctx.key.id,
+        environment: ctx.environment.slug,
+        version: ctx.release.version,
         provider: ctx.credential.provider,
         model: ctx.credential.model,
         latencyMs: Date.now() - startedAt,
@@ -214,8 +218,8 @@ export async function POST(req: NextRequest) {
       void recordUsage(ctx, totals).catch((err) => {
         log.error('usage_logging_failed', {
           requestId,
-          tenantId: ctx.tenant.id,
-          tokenId: ctx.token.id,
+          organizationId: ctx.organization.id,
+          keyId: ctx.key.id,
           error: err instanceof Error ? err.message : String(err),
         });
       });
@@ -234,10 +238,10 @@ async function recordUsage(
   ctx: Awaited<ReturnType<typeof loadChatContext>>,
   totals: { inputTokens: number; outputTokens: number; toolCallCount: number },
 ) {
-  await db.transaction(async (tx) => {
+  await getContainer().db.transaction(async (tx) => {
     await tx.insert(schema.usageEvents).values({
-      tenantId: ctx.tenant.id,
-      tokenId: ctx.token.id,
+      organizationId: ctx.organization.id,
+      keyId: ctx.key.id,
       provider: ctx.credential.provider,
       model: ctx.credential.model,
       inputTokens: totals.inputTokens,
@@ -245,12 +249,12 @@ async function recordUsage(
       toolCallCount: totals.toolCallCount,
     });
     await tx
-      .update(schema.integrationTokens)
+      .update(schema.publishableKeys)
       .set({ lastUsedAt: sql`now()` })
       .where(
         and(
-          eq(schema.integrationTokens.id, ctx.token.id),
-          eq(schema.integrationTokens.tenantId, ctx.tenant.id),
+          eq(schema.publishableKeys.id, ctx.key.id),
+          eq(schema.publishableKeys.organizationId, ctx.organization.id),
         ),
       );
   });

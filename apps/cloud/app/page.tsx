@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { SignedIn, SignedOut } from '@clerk/nextjs';
+import { AuthSwitch } from '@/components/auth';
 
 export default function HomePage() {
   return (
@@ -33,7 +33,8 @@ export default function HomePage() {
         </p>
 
         <div style={{ marginTop: 32, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          <SignedOut>
+          <AuthSwitch
+          signedOut={<>
             <Link
               href="/sign-up"
               style={{
@@ -57,8 +58,8 @@ export default function HomePage() {
             >
               Read the docs →
             </Link>
-          </SignedOut>
-          <SignedIn>
+          </>}
+          signedIn={<>
             <Link
               href="/dashboard"
               style={{
@@ -82,7 +83,8 @@ export default function HomePage() {
             >
               Docs
             </Link>
-          </SignedIn>
+          </>}
+        />
         </div>
 
         <section style={{ marginTop: 72 }}>
@@ -204,14 +206,16 @@ function Header() {
         >
           <GitHubIcon />
         </a>
-        <SignedOut>
+        <AuthSwitch
+          signedOut={<>
           <Link href="/sign-in" className="header-link">Sign in</Link>
-        </SignedOut>
-        <SignedIn>
+        </>}
+          signedIn={<>
           <Link href="/dashboard" style={{ color: 'var(--accent)', fontWeight: 500, padding: '6px 10px' }}>
             Dashboard
           </Link>
-        </SignedIn>
+        </>}
+        />
       </nav>
     </header>
   );

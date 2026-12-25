@@ -20,6 +20,7 @@
     "postgres": "^3.4.5"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.28.1"
+    "drizzle-kit": "^0.28.1",
+    "@aivoy/core": "workspace:*"
   }
 }

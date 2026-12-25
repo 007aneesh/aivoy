@@ -1,26 +1,25 @@
 /**
  * Pull the live tool registry from a cas-style host (any aivoy-tooled API)
- * and overwrite the cloud DB tool rows for a given tenant. Keeps the
+ * and overwrite the draft's tool rows for a given organization. Keeps the
  * LLM-visible JSON Schema in lockstep with the handler's zod schema —
  * fixes the drift class that bit us when `maxPrice` was missing from the
  * cloud row but present in the cas zod schema.
  *
  * Usage:
  *   pnpm --filter @aivoy/cloud exec tsx scripts/sync-tools.ts \
- *     --tenant <tenantId> \
+ *     --organization <organizationId> \
  *     --registry http://localhost:3001/api/v1/aivoy \
  *     --webhook-base http://localhost:3001/api/v1/aivoy/tools
  *
  * Reads the GET /aivoy registry endpoint (must return
  *   { tools: [{ name, description, renderAs, parameters }] })
- * and upserts each tool into the cloud `tools` table for the given tenant,
- * with `webhookUrl = <webhook-base>/<name>`.
+ * and upserts each tool into the organization's draft, with
+ * `webhookUrl = <webhook-base>/<name>`. Publish afterwards for chat to see it.
  */
-import { loadEnvFiles } from '@aivoy/config';
-
-loadEnvFiles();
-import { and, eq } from 'drizzle-orm';
-import { db, schema } from '../db';
+import { loadConfig, loadEnvFiles } from '@aivoy/config';
+import { createContainer } from '@aivoy/container';
+import * as svc from '../lib/services';
+import { scriptActor } from './script-actor';
 
 interface RemoteTool {
   name: string;
@@ -30,7 +29,7 @@ interface RemoteTool {
 }
 
 interface Args {
-  tenantId: string;
+  organizationId: string;
   registryUrl: string;
   webhookBase: string;
 }
@@ -41,24 +40,22 @@ function parseArgs(): Args {
     const i = argv.indexOf(flag);
     return i >= 0 ? argv[i + 1] : undefined;
   };
-  const tenantId = get('--tenant') ?? process.env.SYNC_TENANT_ID;
+  const organizationId = get('--organization') ?? get('--tenant') ?? process.env.SYNC_ORGANIZATION_ID ?? process.env.SYNC_TENANT_ID;
   const registryUrl =
     get('--registry') ?? process.env.SYNC_REGISTRY_URL ?? 'http://localhost:3001/api/v1/aivoy';
   const webhookBase =
     get('--webhook-base') ??
     process.env.SYNC_WEBHOOK_BASE ??
     `${registryUrl.replace(/\/$/, '')}/tools`;
-  if (!tenantId) {
-    console.error(
-      'Missing --tenant <tenantId>. Pass via flag or SYNC_TENANT_ID env var.',
-    );
+  if (!organizationId) {
+    console.error('Missing --organization <organizationId>. Pass via flag or SYNC_ORGANIZATION_ID env var.');
     process.exit(1);
   }
-  return { tenantId, registryUrl, webhookBase };
+  return { organizationId, registryUrl, webhookBase };
 }
 
 async function main() {
-  const { tenantId, registryUrl, webhookBase } = parseArgs();
+  const { organizationId, registryUrl, webhookBase } = parseArgs();
 
   const res = await fetch(registryUrl, { headers: { Accept: 'application/json' } });
   if (!res.ok) {
@@ -68,64 +65,40 @@ async function main() {
   const body = (await res.json()) as { tools?: RemoteTool[] };
   const remote = body.tools ?? [];
   if (remote.length === 0) {
-    console.error('registry returned no tools — nothing to sync');
+    console.error('registry returned no tools; nothing to sync');
     process.exit(1);
   }
 
-  // Verify tenant exists; refuse to silently no-op on a typo.
-  const [tenant] = await db
-    .select()
-    .from(schema.tenants)
-    .where(eq(schema.tenants.id, tenantId))
-    .limit(1);
-  if (!tenant) {
-    console.error(`tenant not found: ${tenantId}`);
-    process.exit(1);
-  }
-
-  const existing = await db
-    .select()
-    .from(schema.tools)
-    .where(eq(schema.tools.tenantId, tenantId));
-  const existingByName = new Map(existing.map((t) => [t.name, t]));
-
-  const summary: { upserted: string[]; orphaned: string[] } = {
-    upserted: [],
-    orphaned: [],
-  };
+  loadEnvFiles();
+  const container = createContainer<'full'>(loadConfig(), { role: 'cli' });
+  const { db } = container;
+  // Refuses an unknown organization instead of silently doing nothing.
+  const actor = await scriptActor(db, organizationId, 'sync-tools');
+  const existingByName = new Map((await svc.listTools(db, organizationId)).map((t) => [t.name, t]));
+  const summary: { upserted: string[]; orphaned: string[] } = { upserted: [], orphaned: [] };
 
   for (const t of remote) {
-    const webhookUrl = `${webhookBase.replace(/\/$/, '')}/${encodeURIComponent(t.name)}`;
-    const inputSchema = t.parameters ?? { type: 'object', properties: {} };
-    const renderAs = t.renderAs ?? null;
-    const description = t.description ?? '';
+    const fields = {
+      name: t.name,
+      description: t.description ?? '',
+      inputSchema: t.parameters ?? { type: 'object', properties: {} },
+      renderAs: t.renderAs ?? null,
+      webhookUrl: `${webhookBase.replace(/\/$/, '')}/${encodeURIComponent(t.name)}`,
+      enabled: true,
+    };
     const prior = existingByName.get(t.name);
-    if (prior) {
-      await db
-        .update(schema.tools)
-        .set({ description, inputSchema, renderAs, webhookUrl, enabled: true })
-        .where(and(eq(schema.tools.id, prior.id), eq(schema.tools.tenantId, tenantId)));
-    } else {
-      await db.insert(schema.tools).values({
-        tenantId,
-        name: t.name,
-        description,
-        inputSchema,
-        renderAs,
-        webhookUrl,
-        enabled: true,
-      });
-    }
+    if (prior) await svc.updateTool(db, actor, prior.id, fields);
+    else await svc.createTool(db, actor, fields);
     summary.upserted.push(t.name);
     existingByName.delete(t.name);
   }
 
-  // Anything left in `existingByName` was on the cloud but is no longer in
-  // the remote registry — flag (don't delete; operator decides).
+  // Left over: on the draft but no longer in the remote registry. Flagged, not
+  // deleted; the operator decides.
   summary.orphaned = [...existingByName.keys()];
 
-  console.log(JSON.stringify({ ok: true, tenantId, ...summary }, null, 2));
-  process.exit(0);
+  console.log(JSON.stringify({ ok: true, organizationId, ...summary, next: 'Publish the draft for chat to use these tools.' }, null, 2));
+  await container.stop();
 }
 
 main().catch((e) => {

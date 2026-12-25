@@ -15,6 +15,18 @@ function quietLogger() {
 }
 
 describe('createContainer', () => {
+  it('builds the key provider only when the config carries secrets, and rejects a bad master key at build time', () => {
+    const { logger } = quietLogger();
+    expect(createContainer(config, { role: 'test', logger }).keys).toBeNull();
+    const masterKey = Buffer.alloc(32, 5).toString('base64');
+    const full = { ...config, secrets: { provider: 'local' as const, masterKey, previousMasterKeys: [] } };
+    const keys = (createContainer(full as never, { role: 'test', logger }) as { keys: { name: string; currentKeyId(): string } }).keys;
+    expect(keys.name).toBe('local');
+    expect(keys.currentKeyId()).toMatch(/^local-/);
+    const bad = { ...config, secrets: { provider: 'local' as const, masterKey: 'c2hvcnQ=', previousMasterKeys: [] } };
+    expect(() => createContainer(bad as never, { role: 'test', logger })).toThrow(/32 bytes/);
+  });
+
   it('does not connect until a query runs, and reports an unreachable database as down', async () => {
     const { logger, lines } = quietLogger();
     const c = createContainer(config, { role: 'test', logger, checkTimeoutMs: 3000 });

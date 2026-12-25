@@ -9,7 +9,7 @@ loadEnvFiles(repoRoot);
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ['@aivoy/config', '@aivoy/db', '@aivoy/container', '@aivoy/observability'],
+  transpilePackages: ['@aivoy/config', '@aivoy/core', '@aivoy/db', '@aivoy/container', '@aivoy/observability', '@aivoy/secrets'],
   // The OpenTelemetry SDK is reached only from instrumentation-node.ts and
   // loaded only when tracing is on. Its optional auto-instrumentation uses
   // dynamic requires that webpack warns about; aivoy does not use them.

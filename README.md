@@ -40,9 +40,11 @@ pnpm aivoy init    # writes .env with a new master key; add your Clerk keys to i
 pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030
 ```
 
+No Clerk account yet? Set `AIVOY_AUTH_PROVIDER=dev` in `.env` and the console signs you in as a local user. Configuration refuses it in production.
+
 `pnpm aivoy doctor` checks Node, configuration, the database, pgvector and migrations, and tells you what to fix.
 
-Sign in → paste an LLM key → register a tool (start from a template) → generate a token → drop the snippet into any HTML file. End-to-end in five minutes.
+Sign in → paste an LLM key → register a tool (start from a template) → publish to Development → generate a key → drop the snippet into any HTML file. End-to-end in five minutes.
 
 ## Architecture
 
@@ -75,7 +77,7 @@ Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy
 
 **Multi-LLM gateway behind one streaming interface.** Five providers (OpenAI, Anthropic, Gemini, Grok, Groq) implement a single `streamProvider()` contract returning `AsyncIterable<ProviderChunk>`. Tenants swap models without touching customer code; adding a sixth provider is ~80 lines.
 
-**End-to-end credential isolation.** Provider keys are encrypted at rest with AES-256-GCM on insert. They're decrypted only on the chat hot path, in memory, for the duration of one request. Never logged, never echoed by the API, never accessible to other tenants.
+**End-to-end credential isolation.** Each provider key is sealed with AES-256-GCM under its own data key, bound to its organization, and the data key is wrapped by the master key behind a `KeyProvider` interface. Keys are decrypted only on the chat hot path, in memory, for one request. Rotating the master key rewraps data keys online with `aivoy secrets rewrap`.
 
 **Webhook tool router.** Turns the customer's existing REST API into LLM tools without them building anything new. Each call is HMAC-SHA256 signed (Stripe-style: `t={ts},v1={hex}`) with a 5-minute replay window and constant-time verification on the receiving side. The LLM's args are validated against the tool's JSON Schema before the webhook ever fires.
 
@@ -87,7 +89,9 @@ Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy
 
 **Tool-call de-duplication within a turn.** Some models re-emit the same `(name, args)` tool call across multiple LLM iterations even when the result is already in their context. The engine canonicalizes args via stable-stringify, caches the result for the turn, and short-circuits repeats — so the customer's webhook is never invoked twice for the same call.
 
-**Multi-tenant from day one.** First-visit auto-creates a personal tenant keyed on `personal_<userId>`; Clerk organization IDs back team tenants. An atomic upsert handles the layout-and-page race on initial load. Every API call is scoped by tenant at the database boundary.
+**Organizations, roles and an audit log.** aivoy owns membership: owner, admin, editor, analyst and viewer, checked by one permission matrix in `@aivoy/core`. Invite links work once and expire after 7 days. Every change writes an append-only audit row in the same transaction. Clerk (or the local dev provider) only proves who you are.
+
+**Draft, publish, promote, roll back.** Edits change a draft. Publishing saves it as an immutable version; Development and Production each point at one. Chat reads only the active version of its key's environment, so a half-finished edit never reaches customers and a rollback takes effect on the next message.
 
 **Edge delivery via Cloudflare.** A small Worker fronts the embed assets and API ([`apps/cloud/cloudflare-worker.js`](./apps/cloud/cloudflare-worker.js)) so the widget and API are served from a custom domain on Cloudflare, while the origin runs on Vercel.
 
@@ -98,7 +102,7 @@ Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy
 | Layer | Choice | Why |
 |---|---|---|
 | Cloud app | Next.js 15 + App Router + RSC | Server actions for dashboard mutations, server components for sidebar data, edge for `/embed/loader.js` |
-| Auth + multi-tenancy | Clerk (orgs + personal) | Skip the auth side-quest; orgs map cleanly to tenants |
+| Sign-in | Clerk, behind an `AuthProvider` port | Clerk proves identity; organizations, roles and invites live in aivoy's own tables |
 | Database | Postgres on Neon | Branchable for preview deploys, cheap idle |
 | ORM | Drizzle | Fast, typed, migration history that's actually readable |
 | API | Next.js route handlers (Node runtime) | Same deploy as the dashboard; NDJSON streaming via Web `ReadableStream` |
@@ -142,7 +146,8 @@ aivoy/
 ```bash
 pnpm install
 pnpm aivoy init    # creates .env from .env.example with a fresh AIVOY_MASTER_KEY
-# fill in NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY (free dev instance at clerk.com)
+# fill in NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY (free dev instance at clerk.com),
+# or set AIVOY_AUTH_PROVIDER=dev to skip Clerk locally
 pnpm aivoy dev
 ```
 
@@ -153,6 +158,7 @@ All configuration lives in the repo-root `.env` and is validated once at startup
 pnpm aivoy dev             # Postgres + migrations + console + widget watch
 pnpm aivoy migrate         # apply migrations (--status to list pending)
 pnpm aivoy doctor          # diagnose configuration and dependencies
+pnpm aivoy secrets rewrap  # rewrap credentials after a master-key rotation (--dry-run)
 pnpm db:generate           # write a migration after editing packages/db/src/schema.ts
 pnpm typecheck && pnpm test && pnpm build
 ```

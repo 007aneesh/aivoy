@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { Button, Field, Input, Select } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
 import { createProvider } from './actions';
 
 const DEFAULTS: Record<string, { model: string; baseHint: string }> = {
@@ -25,7 +26,7 @@ export function AddProviderForm() {
         startTransition(async () => {
           setError(null);
           try {
-            await createProvider(fd);
+            unwrap(await createProvider(fd));
             (document.getElementById('add-provider-form') as HTMLFormElement | null)?.reset();
             setProvider('openai');
             setModel(DEFAULTS.openai!.model);
