@@ -5,7 +5,7 @@ import { ACTIONS, ROLES, authorize, isRole, memberChangeBlocked, releaseActionFo
 const EXPECTED: Record<Role, Action[]> = {
   owner: [...ACTIONS],
   admin: ACTIONS.filter((a) => a !== 'org.manage'),
-  editor: ['assistant.edit', 'release.development', 'playground.use', 'usage.read', 'config.read'],
+  editor: ['assistant.edit', 'knowledge.edit', 'release.development', 'playground.use', 'usage.read', 'config.read'],
   analyst: ['usage.read', 'audit.read', 'config.read'],
   viewer: ['config.read'],
 };

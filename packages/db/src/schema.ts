@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  customType,
   doublePrecision,
   index,
   integer,
@@ -13,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 /**
@@ -634,6 +636,169 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// --- Knowledge (v2 M5a, docs/architecture/m5-plan.md) ------------------------
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
+
+/** Every embedding has this many dimensions, whichever provider made it. */
+export const EMBEDDING_DIMENSIONS = 1536;
+
+/** Documents searched together, embedded with one model. */
+export const kbCollections = pgTable(
+  'kb_collections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    /**
+     * The credential whose key pays for embeddings. NO ACTION rather than
+     * RESTRICT: both refuse deleting a credential in use, but RESTRICT would
+     * also refuse deleting the whole organization.
+     */
+    embeddingCredentialId: uuid('embedding_credential_id')
+      .notNull()
+      .references(() => providerCredentials.id, { onDelete: 'no action' }),
+    embeddingModel: text('embedding_model').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    orgNameIdx: uniqueIndex('kb_collections_org_name_idx').on(t.organizationId, t.name),
+    credentialIdx: index('kb_collections_credential_idx').on(t.embeddingCredentialId),
+  }),
+);
+
+export const kbSourceTypeEnum = pgEnum('kb_source_type', ['upload', 'crawl', 'text']);
+export const kbSourceStatusEnum = pgEnum('kb_source_status', ['idle', 'syncing', 'failed']);
+
+/** Where documents come from: uploaded files, a website, or text written in the console. */
+export const kbSources = pgTable(
+  'kb_sources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    collectionId: uuid('collection_id')
+      .notNull()
+      .references(() => kbCollections.id, { onDelete: 'cascade' }),
+    type: kbSourceTypeEnum('type').notNull(),
+    name: text('name').notNull(),
+    /** For `crawl`: `{ url, include, exclude, maxPages }`. */
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    status: kbSourceStatusEnum('status').notNull().default('idle'),
+    error: text('error'),
+    /** Crawl again this often. Null means only when asked. */
+    resyncHours: integer('resync_hours'),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    orgIdx: index('kb_sources_organization_idx').on(t.organizationId),
+    collectionIdx: index('kb_sources_collection_idx').on(t.collectionId),
+  }),
+);
+
+export const kbBlobStorageEnum = pgEnum('kb_blob_storage', ['postgres', 's3']);
+
+/** Original bytes of an upload, a page or a text. `data` is set for `postgres`, `storage_key` for `s3`. */
+export const kbBlobs = pgTable(
+  'kb_blobs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sha256: text('sha256').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    storage: kbBlobStorageEnum('storage').notNull(),
+    storageKey: text('storage_key'),
+    data: bytea('data'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    orgIdx: index('kb_blobs_organization_idx').on(t.organizationId),
+  }),
+);
+
+export const kbDocumentStatusEnum = pgEnum('kb_document_status', ['pending', 'processing', 'ready', 'failed']);
+
+/** One file, page or text. Chunks of the last good version stay searchable while a new one is processed or after it fails. */
+export const kbDocuments = pgTable(
+  'kb_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    collectionId: uuid('collection_id')
+      .notNull()
+      .references(() => kbCollections.id, { onDelete: 'cascade' }),
+    sourceId: uuid('source_id')
+      .notNull()
+      .references(() => kbSources.id, { onDelete: 'cascade' }),
+    /** File name, page URL or text title: what identifies the document within its source. */
+    uri: text('uri').notNull(),
+    title: text('title').notNull(),
+    mimeType: text('mime_type').notNull(),
+    status: kbDocumentStatusEnum('status').notNull().default('pending'),
+    /** Why ingestion failed, safe to show in the console. */
+    error: text('error'),
+    blobId: uuid('blob_id').references(() => kbBlobs.id, { onDelete: 'set null' }),
+    /** SHA-256 of the bytes the current chunks were made from. Null until the first success. */
+    contentHash: text('content_hash'),
+    /** Goes up each time new chunks replace the old ones. */
+    version: integer('version').notNull().default(0),
+    chunkCount: integer('chunk_count').notNull().default(0),
+    tokenCount: integer('token_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    sourceUriIdx: uniqueIndex('kb_documents_source_uri_idx').on(t.sourceId, t.uri),
+    orgIdx: index('kb_documents_organization_idx').on(t.organizationId),
+    collectionIdx: index('kb_documents_collection_idx').on(t.collectionId, t.updatedAt),
+    blobIdx: index('kb_documents_blob_idx').on(t.blobId),
+  }),
+);
+
+/** What search reads: a passage, its vector and its keyword index. */
+export const kbChunks = pgTable(
+  'kb_chunks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    collectionId: uuid('collection_id')
+      .notNull()
+      .references(() => kbCollections.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => kbDocuments.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    headingPath: jsonb('heading_path').$type<string[]>().notNull(),
+    content: text('content').notNull(),
+    /** SHA-256 of the embedding model and the embedded text. Equal hashes share a vector. */
+    contentHash: text('content_hash').notNull(),
+    tokens: integer('tokens').notNull(),
+    embedding: vector('embedding', { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+    /** Written by the worker, not generated, so the text-search language can vary by collection later. */
+    search: tsvector('search').notNull(),
+  },
+  (t) => ({
+    documentIdx: uniqueIndex('kb_chunks_document_position_idx').on(t.documentId, t.position),
+    orgIdx: index('kb_chunks_organization_idx').on(t.organizationId),
+    collectionIdx: index('kb_chunks_collection_idx').on(t.collectionId),
+    embeddingIdx: index('kb_chunks_embedding_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
+    searchIdx: index('kb_chunks_search_idx').using('gin', t.search),
+  }),
+);
+
 // Row helpers for the type-safe selects in the rest of the app.
 export type Organization = typeof organizations.$inferSelect;
 export type User = typeof users.$inferSelect;
@@ -656,5 +821,10 @@ export type IdentitySigningKey = typeof identitySigningKeys.$inferSelect;
 export type EndUser = typeof endUsers.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type OrganizationLimits = typeof organizationLimits.$inferSelect;
+export type KbCollection = typeof kbCollections.$inferSelect;
+export type KbSource = typeof kbSources.$inferSelect;
+export type KbBlob = typeof kbBlobs.$inferSelect;
+export type KbDocument = typeof kbDocuments.$inferSelect;
+export type KbChunk = typeof kbChunks.$inferSelect;
 
 export const _migrationGuard = sql`-- intentionally empty`;

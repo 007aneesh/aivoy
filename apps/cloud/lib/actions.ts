@@ -1,5 +1,6 @@
 import 'server-only';
 import { ForbiddenError } from '@aivoy/core';
+import { PermanentError } from '@aivoy/knowledge';
 import { SecretsError } from '@aivoy/secrets';
 import { ZodError } from 'zod';
 import { getContainer } from '@/lib/container';
@@ -17,7 +18,7 @@ export async function runAction<T>(name: string, fn: () => Promise<T>): Promise<
   try {
     return { ok: true, data: await fn() };
   } catch (e) {
-    if (e instanceof ServiceError || e instanceof ForbiddenError) return { ok: false, error: e.message };
+    if (e instanceof ServiceError || e instanceof ForbiddenError || e instanceof PermanentError) return { ok: false, error: e.message };
     if (e instanceof ZodError) return { ok: false, error: e.issues.map((i) => (i.path.length ? `${i.path.join('.')}: ${i.message}` : i.message)).join('; ') };
     // redirect() and notFound() work by throwing; let them through.
     if (e && typeof e === 'object' && 'digest' in e && typeof (e as { digest?: unknown }).digest === 'string' && (e as { digest: string }).digest.startsWith('NEXT_')) throw e;

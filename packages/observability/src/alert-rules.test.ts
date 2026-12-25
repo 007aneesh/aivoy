@@ -44,7 +44,7 @@ describe('alert rules', () => {
   const used = new Set(exprs.flatMap((e) => [...e.matchAll(/\b(aivoy_[a-z_]+)/g)].map((m) => m[1]!)));
 
   it('finds the rules and the instruments', () => {
-    expect(exprs.length).toBeGreaterThanOrEqual(13);
+    expect(exprs.length).toBeGreaterThanOrEqual(19);
     expect(exportedNames().size).toBeGreaterThan(10);
   });
 

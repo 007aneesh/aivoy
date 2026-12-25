@@ -1,7 +1,7 @@
 # Local development services. `pnpm aivoy dev` starts these for you.
 #
 #   docker compose up -d --wait            Postgres only (default)
-#   docker compose --profile app up        Postgres + migrations + runtime + console from the Docker image
+#   docker compose --profile app up        Postgres + migrations + runtime + worker + console from the Docker image
 #   docker compose --profile redis up -d   adds Redis; set REDIS_URL to use it as the event bus
 services:
   postgres:
@@ -58,6 +58,21 @@ services:
       DATABASE_URL: postgres://aivoy:aivoy@postgres:5432/aivoy
     ports:
       - '3040:3040'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    profiles: ['app']
+    image: aivoy:local
+    command: ['worker']
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://aivoy:aivoy@postgres:5432/aivoy
+    # Longer than AIVOY_WORKER_DRAIN_MS, so running jobs can finish.
+    stop_grace_period: 35s
     depends_on:
       migrate:
         condition: service_completed_successfully

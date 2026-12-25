@@ -49,12 +49,12 @@ The whole stack is open and self-hostable: a multi-tenant Next.js cloud, a publi
 ```bash
 pnpm install
 pnpm aivoy init    # writes .env with a new master key; add your Clerk keys to it
-pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030 and the chat runtime on :3040
+pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030, the chat runtime on :3040 and the knowledge worker
 ```
 
 No Clerk account yet? Set `AIVOY_AUTH_PROVIDER=dev` in `.env` and the console signs you in as a local user. Configuration refuses it in production.
 
-`pnpm aivoy doctor` checks Node, configuration, the database, pgvector, migrations, the event bus and the chat runtime, and tells you what to fix.
+`pnpm aivoy doctor` checks Node, configuration, the database, pgvector, migrations, the job queue, the event bus and the chat runtime, and tells you what to fix.
 
 Sign in → paste an LLM key → register a tool (start from a template) → publish to Development → generate a key → drop the snippet into any HTML file. End-to-end in five minutes.
 
@@ -101,7 +101,9 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 
 **A widget that resumes.** In protocol v2 the widget keeps no history of its own. It renews its 15-minute session token before it expires, reconnects a dropped stream from the last event it saw, and after a reload rejoins an answer still being written. Browser tools the model asks for run in the page and post their results back to the paused run.
 
-**Metrics, alerts and a load test.** The runtime serves Prometheus metrics (or pushes OTLP); 13 alert rules with `promtool` unit tests cover failures, lost runs, slow answers, model and credential errors, maintenance and abuse. A k6 test against a mock model measures what aivoy adds to each answer and runs in CI ([baseline](./docs/architecture/m3c-baseline.md)).
+**Knowledge ingestion.** Upload PDF, DOCX, HTML, Markdown, CSV or text files, crawl a website, or write text in the console. A worker splits them into passages by heading and embeds them with your own OpenAI, Gemini or compatible key. Re-syncs pay only for passages that changed, and a failed update leaves the old version in use. The crawler refuses private addresses. Answers that search and cite this content come in M5b ([plan](./docs/architecture/m5-plan.md)).
+
+**Metrics, alerts and a load test.** The runtime serves Prometheus metrics (or pushes OTLP); 19 alert rules with `promtool` unit tests cover failures, lost runs, slow answers, model and credential errors, maintenance, abuse and knowledge ingestion. A k6 test against a mock model measures what aivoy adds to each answer and runs in CI ([baseline](./docs/architecture/m3c-baseline.md)).
 
 **Partitioned history with retention.** Messages and run event logs are partitioned by month; a maintenance job under an advisory lock keeps partitions ahead and drops expired months whole.
 
@@ -146,6 +148,7 @@ aivoy/
 │  │  ├─ app/(app)/dashboard/  Clerk-gated workspace
 │  │  └─ instrumentation*.ts   boots the container at server start
 │  ├─ runtime/              chat runtime: v2 API, v1 compatibility routes, SSE, session tokens
+│  ├─ worker/               background jobs: document ingestion, website crawls
 │  └─ cli/                  `aivoy` CLI: init, dev, migrate, doctor
 ├─ packages/
 │  ├─ aivoy/                embeddable widget (npm), standalone IIFE bundle
@@ -157,10 +160,11 @@ aivoy/
 │  ├─ observability/        structured logger, OpenTelemetry traces and metrics (Prometheus, OTLP)
 │  ├─ protocol/             wire protocol v2: request, response and run event schemas
 │  ├─ bus/                  event bus: Postgres LISTEN/NOTIFY or Redis pub/sub, run wake-ups and cache invalidations
+│  ├─ knowledge/            parsers, chunking, crawler with its fetch guard, job queue, file storage
 │  ├─ runtime-core/         agent loop, runs and their event log, identity, sessions, rate limits, caches, maintenance
 │  ├─ sdk-node/             `@aivoy/server`: sign identity tokens on the customer's server
 │  └─ secrets/              envelope encryption and master-key rotation
-├─ deploy/docker/           image entrypoint (roles: console, runtime, migrate, doctor, cli)
+├─ deploy/docker/           image entrypoint (roles: console, runtime, worker, migrate, doctor, cli)
 ├─ deploy/prometheus/       alert rules, their tests, an example scrape config
 ├─ docs/architecture/       v2 design and ADRs
 ├─ Dockerfile               one image for every role
@@ -186,7 +190,7 @@ All configuration lives in the repo-root `.env` and is validated once at startup
 
 ### Commands
 ```bash
-pnpm aivoy dev             # Postgres + migrations + console + chat runtime + widget watch
+pnpm aivoy dev             # Postgres + migrations + console + chat runtime + worker + widget watch
 pnpm aivoy migrate         # apply migrations (--status to list pending)
 pnpm aivoy doctor          # diagnose configuration and dependencies
 pnpm aivoy secrets rewrap  # rewrap credentials after a master-key rotation (--dry-run)
@@ -208,8 +212,8 @@ Both the console (:3030) and the runtime (:3040) serve:
 
 Two supported paths, both in [DEPLOY.md](./DEPLOY.md):
 
-- **Docker:** one image with roles (`console`, `runtime`, `migrate`, `doctor`). Runs anywhere containers run.
-- **Vercel + Neon + Clerk:** the console on Vercel, plus the `runtime` container on any host that runs long-lived processes. Chat needs the runtime.
+- **Docker:** one image with roles (`console`, `runtime`, `worker`, `migrate`, `doctor`). Runs anywhere containers run.
+- **Vercel + Neon + Clerk:** the console on Vercel, plus the `runtime` and `worker` containers on any host that runs long-lived processes. Chat needs the runtime.
 
 ## Roadmap
 

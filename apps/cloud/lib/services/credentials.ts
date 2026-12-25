@@ -67,7 +67,7 @@ export async function listCredentials(db: DbOrTx, actor: ServiceActor) {
     .orderBy(desc(schema.providerCredentials.createdAt));
 }
 
-/** Refused while a live environment's version uses the credential. */
+/** Refused while a live environment's version or a knowledge collection uses the credential. */
 export async function deleteCredential(db: Db, actor: ServiceActor, id: string): Promise<void> {
   can(actor, 'credentials.manage');
   await db.transaction(async (tx) => {
@@ -79,6 +79,13 @@ export async function deleteCredential(db: Db, actor: ServiceActor, id: string):
     if (inUse.length) {
       const where = inUse.map((e) => `${e.name} (version ${e.version})`).join(' and ');
       throw new ServiceError(`${where} uses this credential. Publish a version with another credential first.`, 409);
+    }
+    const collections = await tx
+      .select({ name: schema.kbCollections.name })
+      .from(schema.kbCollections)
+      .where(and(eq(schema.kbCollections.organizationId, actor.organizationId), eq(schema.kbCollections.embeddingCredentialId, id)));
+    if (collections.length) {
+      throw new ServiceError(`The knowledge collection ${collections.map((c) => `"${c.name}"`).join(', ')} uses this credential. Delete the collection first.`, 409);
     }
     const rows = await tx
       .delete(schema.providerCredentials)

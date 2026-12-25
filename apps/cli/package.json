@@ -15,6 +15,7 @@
     "@aivoy/config": "workspace:*",
     "@aivoy/container": "workspace:*",
     "@aivoy/db": "workspace:*",
+    "@aivoy/knowledge": "workspace:*",
     "@aivoy/observability": "workspace:*",
     "@aivoy/secrets": "workspace:*",
     "drizzle-orm": "^0.36.4",

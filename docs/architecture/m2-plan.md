@@ -75,6 +75,7 @@ Roles: `owner`, `admin`, `editor`, `analyst`, `viewer`. One pure function, `auth
 | `limits.manage` (organization limits; M3b) | ✓ | ✓ | | | |
 | `webhook_secret.rotate` | ✓ | ✓ | | | |
 | `assistant.edit` (draft, tools) | ✓ | ✓ | ✓ | | |
+| `knowledge.edit` (collections, documents; M5a) | ✓ | ✓ | ✓ | | |
 | `release.development` (publish, roll back) | ✓ | ✓ | ✓ | | |
 | `release.production` (publish, promote, roll back) | ✓ | ✓ | | | |
 | `playground.use` | ✓ | ✓ | ✓ | | |

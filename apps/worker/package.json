@@ -1,0 +1,28 @@
+{
+  "name": "@aivoy/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/main.ts",
+    "start": "node dist/worker.mjs",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aivoy/config": "workspace:*",
+    "@aivoy/container": "workspace:*",
+    "@aivoy/knowledge": "workspace:*",
+    "@aivoy/llm": "workspace:*",
+    "@aivoy/observability": "workspace:*",
+    "@aivoy/runtime-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@aivoy/db": "workspace:*",
+    "@aivoy/secrets": "workspace:*",
+    "drizzle-orm": "^0.36.4",
+    "postgres": "^3.4.5",
+    "tsup": "^8.3.5"
+  }
+}

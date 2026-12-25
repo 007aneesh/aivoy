@@ -9,6 +9,7 @@ const ALL_ITEMS: Item[] = [
   { href: '/dashboard',            label: 'Overview',    section: 'BUILD' },
   { href: '/dashboard/assistant',  label: 'Assistant' },
   { href: '/dashboard/tools',      label: 'Tools' },
+  { href: '/dashboard/knowledge',  label: 'Knowledge' },
   { href: '/dashboard/providers',  label: 'Providers' },
   { href: '/dashboard/releases',   label: 'Releases',    section: 'SHIP' },
   { href: '/dashboard/tokens',     label: 'Keys' },

@@ -135,6 +135,47 @@ export const RuntimeSchema = z
   })
   .default({});
 
+/** Set by the environment as `true`/`false` or `1`/`0`. */
+const flag = z
+  .enum(['true', 'false', '1', '0'])
+  .default('false')
+  .transform((v) => v === 'true' || v === '1');
+
+/** Background jobs (`apps/worker`). Every field has a default. */
+export const WorkerSchema = z
+  .object({
+    /** Serves `/api/live` and `/api/health` for the container health check. */
+    port: z.coerce.number().int().min(1).max(65535).default(3050),
+    /** Overrides `telemetry.metricsPort`, for a runtime and a worker on one machine. */
+    metricsPort: z.coerce.number().int().min(1).max(65535).optional(),
+    /** Documents ingested at once by one worker process. */
+    concurrency: z.coerce.number().int().min(1).max(50).default(4),
+    /** On SIGTERM, how long running jobs may finish. An unfinished job is retried by another worker. */
+    drainTimeoutMs: z.coerce.number().int().min(0).default(25_000),
+    /**
+     * Lets the crawler reach private and loopback addresses, for an intranet
+     * site. Anyone who can add a website in the console can then read what the
+     * worker can reach.
+     */
+    crawlAllowPrivate: flag,
+  })
+  .default({});
+
+/** Where uploads go: Postgres, or an S3-compatible bucket when `s3` is set. */
+export const StorageSchema = z
+  .object({
+    s3: z
+      .object({
+        bucket: z.string({ required_error: 'AIVOY_S3_BUCKET is required to use S3 storage' }).min(1),
+        endpoint: z.string({ required_error: 'AIVOY_S3_ENDPOINT is required to use S3 storage' }).url('AIVOY_S3_ENDPOINT must be a URL'),
+        region: z.string().min(1).default('us-east-1'),
+        accessKeyId: z.string({ required_error: 'AIVOY_S3_ACCESS_KEY_ID is required to use S3 storage' }).min(1),
+        secretAccessKey: z.string({ required_error: 'AIVOY_S3_SECRET_ACCESS_KEY is required to use S3 storage' }).min(1),
+      })
+      .optional(),
+  })
+  .default({});
+
 const ConfigObject = z.object({
   env: z.enum(['development', 'test', 'production']).default('development'),
   database: DatabaseSchema,
@@ -144,6 +185,8 @@ const ConfigObject = z.object({
   app: AppSchema,
   redis: RedisSchema,
   runtime: RuntimeSchema,
+  worker: WorkerSchema,
+  storage: StorageSchema,
 });
 
 export const ConfigSchema = ConfigObject.superRefine((c, ctx) => {
@@ -160,6 +203,8 @@ export type Config = z.infer<typeof ConfigSchema>;
 export type DatabaseConfig = z.infer<typeof DatabaseSchema>;
 export type TelemetryConfig = z.infer<typeof TelemetrySchema>;
 export type RuntimeConfig = z.infer<typeof RuntimeSchema>;
+export type WorkerConfig = z.infer<typeof WorkerSchema>;
+export type StorageConfig = z.infer<typeof StorageSchema>;
 
 /**
  * Scopes let a process validate only what it needs. `migrate` and `doctor`
@@ -173,6 +218,8 @@ export const ScopeSchemas = {
   secrets: ConfigObject.pick({ env: true, database: true, telemetry: true, secrets: true }),
   /** For `apps/runtime`: no console auth or public URL. */
   runtime: ConfigObject.pick({ env: true, database: true, telemetry: true, secrets: true, redis: true, runtime: true }),
+  /** For `apps/worker`: reads credentials and files, serves no chat. */
+  worker: ConfigObject.pick({ env: true, database: true, telemetry: true, secrets: true, worker: true, storage: true }),
 } as const;
 
 export type Scope = keyof typeof ScopeSchemas;

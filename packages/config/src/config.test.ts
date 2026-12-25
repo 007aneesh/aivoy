@@ -188,3 +188,28 @@ describe('runtime scope', () => {
     expect(loadConfig({ env: { ...fullEnv, AIVOY_RUNTIME_URL: 'http://runtime:3040' } }).runtime.url).toBe('http://runtime:3040');
   });
 });
+
+describe('worker scope', () => {
+  const env = { DATABASE_URL: fullEnv.DATABASE_URL, AIVOY_MASTER_KEY: fullEnv.AIVOY_MASTER_KEY };
+  const s3 = { AIVOY_S3_BUCKET: 'docs', AIVOY_S3_ENDPOINT: 'https://s3.example.com', AIVOY_S3_ACCESS_KEY_ID: 'id', AIVOY_S3_SECRET_ACCESS_KEY: 'shh-secret' };
+
+  it('needs nothing new: files stay in Postgres and private addresses stay blocked', () => {
+    const c = loadConfig({ scope: 'worker', env });
+    expect(c.worker).toEqual({ port: 3050, concurrency: 4, drainTimeoutMs: 25_000, crawlAllowPrivate: false });
+    expect(c.storage.s3).toBeUndefined();
+  });
+
+  it('reads S3 settings and refuses a half-finished setup', () => {
+    expect(loadConfig({ scope: 'worker', env: { ...env, ...s3 } }).storage.s3).toEqual({ bucket: 'docs', endpoint: 'https://s3.example.com', region: 'us-east-1', accessKeyId: 'id', secretAccessKey: 'shh-secret' });
+    expect(() => loadConfig({ scope: 'worker', env: { ...env, AIVOY_S3_BUCKET: 'docs' } })).toThrow(/AIVOY_S3_ENDPOINT is required[\s\S]*AIVOY_S3_SECRET_ACCESS_KEY is required/);
+  });
+
+  it('only allows private addresses on an explicit true, and says so at startup without leaking keys', () => {
+    expect(loadConfig({ scope: 'worker', env: { ...env, AIVOY_CRAWL_ALLOW_PRIVATE: 'false' } }).worker.crawlAllowPrivate).toBe(false);
+    expect(() => loadConfig({ scope: 'worker', env: { ...env, AIVOY_CRAWL_ALLOW_PRIVATE: 'maybe' } })).toThrow(/crawlAllowPrivate/);
+    const report = describeConfig(loadConfig({ scope: 'worker', env: { ...env, ...s3, AIVOY_CRAWL_ALLOW_PRIVATE: 'true' } })).join('\n');
+    expect(report).toContain('PRIVATE ADDRESSES ALLOWED');
+    expect(report).toContain('bucket docs');
+    expect(report).not.toContain('shh-secret');
+  });
+});

@@ -57,6 +57,13 @@
       "when": 1700000007000,
       "tag": "0007_v2_identity_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798173632028,
+      "tag": "0008_v2_knowledge",
+      "breakpoints": true
     }
   ]
 }

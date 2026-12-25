@@ -3,6 +3,7 @@
 # One image for every aivoy role. Pick the role with the first argument:
 #   docker run aivoy console     Next.js console on :3030; /embed/v1/* forwards to the runtime
 #   docker run aivoy runtime     chat runtime (v2 API, v1 embed API) on :3040
+#   docker run aivoy worker      background jobs: ingests documents, crawls websites
 #   docker run aivoy migrate     apply database migrations, then exit
 #   docker run aivoy doctor      check configuration and dependencies
 #   docker run aivoy cli <args>  any `aivoy` CLI command
@@ -35,7 +36,7 @@ ENV NEXT_OUTPUT=standalone \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
 RUN test -n "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" || (echo "Build arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required" && exit 1)
-RUN pnpm turbo run build --filter=@aivoy/cloud --filter=@aivoy/cli --filter=@aivoy/runtime
+RUN pnpm turbo run build --filter=@aivoy/cloud --filter=@aivoy/cli --filter=@aivoy/runtime --filter=@aivoy/worker
 
 FROM node:${NODE_VERSION}-alpine AS runner
 RUN apk add --no-cache libc6-compat tini \
@@ -52,6 +53,7 @@ COPY --from=build --chown=aivoy:aivoy /repo/apps/cloud/.next/static ./apps/cloud
 COPY --from=build --chown=aivoy:aivoy /repo/apps/cloud/public ./apps/cloud/public
 COPY --from=build --chown=aivoy:aivoy /repo/apps/cli/dist/aivoy.mjs ./cli/aivoy.mjs
 COPY --from=build --chown=aivoy:aivoy /repo/apps/runtime/dist/runtime.mjs ./runtime/runtime.mjs
+COPY --from=build --chown=aivoy:aivoy /repo/apps/worker/dist ./worker
 COPY --from=build --chown=aivoy:aivoy /repo/packages/db/migrations ./migrations
 COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/aivoy-entrypoint
 USER aivoy

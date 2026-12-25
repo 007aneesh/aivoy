@@ -1,5 +1,6 @@
 import { loadConfig, redactUrl } from '@aivoy/config';
 import { migrationStatus, runMigrations } from '@aivoy/db';
+import { migrateQueue } from '@aivoy/knowledge';
 import type { Output } from '../ui';
 
 export async function migrate({ out, statusOnly = false }: { out: Output; statusOnly?: boolean }): Promise<number> {
@@ -14,7 +15,7 @@ export async function migrate({ out, statusOnly = false }: { out: Output; status
   }
   if (before.pending.length === 0) {
     out.status('ok', 'up to date', `${before.applied} migrations applied`);
-    return 0;
+    return queue(database, out);
   }
   await runMigrations(database);
   const after = await migrationStatus(database);
@@ -24,5 +25,12 @@ export async function migrate({ out, statusOnly = false }: { out: Output; status
   }
   out.status('ok', `applied ${before.pending.length} migration(s)`);
   for (const tag of before.pending) out.line(`    ${tag}`);
+  return queue(database, out);
+}
+
+/** The job queue keeps its own schema version, so it is brought up to date on every run. */
+async function queue(database: Parameters<typeof migrateQueue>[0], out: Output): Promise<number> {
+  await migrateQueue(database);
+  out.status('ok', 'job queue ready');
   return 0;
 }
