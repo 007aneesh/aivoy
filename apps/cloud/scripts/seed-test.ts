@@ -92,7 +92,7 @@ function defaultModel(p: string): string {
     case 'anthropic':
       return 'claude-sonnet-4-6';
     case 'gemini':
-      return 'gemini-1.5-flash';
+      return 'gemini-3.6-flash';
     case 'grok':
       return 'grok-3-mini';
     default:

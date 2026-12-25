@@ -8,7 +8,7 @@ import { createProvider } from './actions';
 const DEFAULTS: Record<string, { model: string; baseHint: string }> = {
   openai: { model: 'gpt-4o-mini', baseHint: 'https://api.openai.com/v1' },
   anthropic: { model: 'claude-sonnet-4-6', baseHint: 'https://api.anthropic.com/v1' },
-  gemini: { model: 'gemini-1.5-flash', baseHint: 'https://generativelanguage.googleapis.com/v1beta' },
+  gemini: { model: 'gemini-3.6-flash', baseHint: 'https://generativelanguage.googleapis.com/v1beta' },
   grok: { model: 'grok-3-mini', baseHint: 'https://api.x.ai/v1' },
   groq: { model: 'llama-3.3-70b-versatile', baseHint: 'https://api.groq.com/openai/v1' },
 };
