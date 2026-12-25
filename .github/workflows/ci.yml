@@ -169,7 +169,8 @@ jobs:
           curl -sf localhost:3030/api/health
           curl -sf -o /dev/null localhost:3030/embed/standalone.js
           curl -sf -o /dev/null localhost:3030/embed/loader.js
-          # The console forwards /embed/v1/* to the runtime: an unauthenticated call gets the runtime's 401.
+          # The console reaches the runtime, and answers the widget's config itself.
+          curl -sf localhost:3030/embed/v1/ready | grep -q '"ready":true'
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3030/embed/v1/config)" = 401
           docker run -d --name worker --network host --env-file ci.env aivoy:ci worker
           for i in $(seq 1 30); do curl -sf localhost:3050/api/live && break; sleep 1; done

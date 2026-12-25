@@ -6,10 +6,10 @@ import { V2Client } from './client';
 import { V2Engine } from './engine';
 import { delta, done, FakeServer, MemoryStorage } from './fake-server';
 
-function setup(tools: Tool[] = [], shared?: { server: FakeServer; storage?: MemoryStorage }, user?: () => string | null) {
+function setup(tools: Tool[] = [], shared?: { server: FakeServer; storage?: MemoryStorage }, user?: () => string | null, via: (server: FakeServer) => typeof fetch = (s) => s.fetch) {
   const server = shared?.server ?? new FakeServer();
   const storage = shared?.storage ?? new MemoryStorage();
-  const client = new V2Client({ host: 'https://chat.example', publishableKey: 'pk_test_k', storage, fetch: server.fetch, now: () => server.now, sleep: async () => {}, getUserToken: user });
+  const client = new V2Client({ host: 'https://chat.example', publishableKey: 'pk_test_k', storage, fetch: via(server), now: () => server.now, sleep: async () => {}, getUserToken: user });
   const store = createConciergeStore();
   const events: ConciergeEvent[] = [];
   const engine = new V2Engine({ client, store, registry: new ToolRegistry(tools), context: { page: 'home' }, emit: (e) => events.push(e), storage, storageKey: 'pk_test_k' });
@@ -194,5 +194,128 @@ describe('V2Engine', () => {
     await client.identify();
     await engine.refresh();
     expect(store.getState().messages).toEqual([]);
+  });
+
+  describe('while the chat service is starting', () => {
+    /** An engine whose requests wait until `wake()`. */
+    function asleep(shared?: { server: FakeServer; storage?: MemoryStorage }, user?: () => string | null) {
+      let wake!: () => void;
+      const up = new Promise<void>((r) => (wake = r));
+      const s = setup([], shared, user, (server) => async (input, init) => {
+        await up;
+        return server.fetch(input, init);
+      });
+      return { ...s, wake };
+    }
+
+    it('keeps a returning visitor\'s new message and adds it to the restored conversation', async () => {
+      const first = setup();
+      first.server.turns.push({ events: [delta('Hello'), done()] });
+      await first.engine.send('hi');
+      const second = asleep(first);
+      const restoring = second.engine.hydrate();
+      const sending = second.engine.send('one more thing');
+      expect(second.texts()).toEqual(['user:one more thing', 'assistant:']);
+      second.server.turns.push({ events: [delta('Sure'), done()] });
+      second.wake();
+      await Promise.all([restoring, sending]);
+      expect(second.texts()).toEqual(['user:hi', 'assistant:Hello', 'user:one more thing', 'assistant:Sure']);
+      expect(second.server.conversations.size).toBe(1);
+      expect(second.server.log.filter((l) => l.endsWith('/messages'))).toHaveLength(2);
+    });
+
+    it('keeps the new message when the stored conversation is gone', async () => {
+      const first = setup();
+      first.server.turns.push({ events: [delta('Hello'), done()] });
+      await first.engine.send('hi');
+      first.server.conversations.clear();
+      const second = asleep(first);
+      const restoring = second.engine.hydrate();
+      const sending = second.engine.send('again');
+      second.server.turns.push({ events: [delta('New'), done()] });
+      second.wake();
+      await Promise.all([restoring, sending]);
+      expect(second.texts()).toEqual(['user:again', 'assistant:New']);
+    });
+
+    it('a visitor who signs in during the wait gets one session, their own', async () => {
+      let user: string | null = null;
+      const { client, engine, server, wake } = asleep(undefined, () => user);
+      const restoring = engine.hydrate();
+      await new Promise((r) => setTimeout(r, 0));
+      user = 'user:alice';
+      const identifying = client.identify();
+      wake();
+      await Promise.all([restoring, identifying]);
+      expect(client.userId).toBe('alice');
+      expect(server.sessions.size).toBe(1);
+    });
+
+    it("a visitor who signs out during the wait does not get their session back", async () => {
+      let user: string | null = 'user:alice';
+      const { client, engine, storage, texts, wake } = asleep(undefined, () => user);
+      const restoring = engine.hydrate();
+      await new Promise((r) => setTimeout(r, 0));
+      user = null;
+      client.logout();
+      engine.clear();
+      wake();
+      await restoring;
+      expect(client.userId).toBeNull();
+      expect(client.sessionId).toBeNull();
+      expect(storage.length).toBe(0);
+      await client.connect();
+      expect(client.userId).toBeNull();
+      expect(texts()).toEqual([]);
+    });
+
+    it('signing out while the page fetches the identity token starts no session for that person', async () => {
+      let give!: (t: string) => void;
+      const { client, storage } = setup([], undefined, (() => new Promise<string>((r) => (give = r))) as never);
+      const connecting = client.connect().catch(() => 'refused');
+      const identifying = client.identify();
+      await new Promise((r) => setTimeout(r, 0));
+      client.logout();
+      give('user:alice');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(client.userId).toBeNull();
+      expect(storage.length).toBe(0);
+      void [connecting, identifying];
+    });
+
+    it('stop ends the wait and never sends the message', async () => {
+      const { engine, store, server, wake } = asleep();
+      const sending = engine.send('hi');
+      engine.stop();
+      await sending;
+      expect(store.getState().isStreaming).toBe(false);
+      expect(store.getState().messages[1]).toMatchObject({ pending: false, parts: [] });
+      wake();
+      await new Promise((r) => setTimeout(r, 5));
+      expect(server.log.filter((l) => l.endsWith('/messages'))).toHaveLength(0);
+    });
+
+    it('a conversation cleared while it loads stays cleared', async () => {
+      const first = setup();
+      first.server.turns.push({ events: [delta('Hello'), done()] });
+      await first.engine.send('hi');
+      const second = asleep(first);
+      const restoring = second.engine.hydrate();
+      second.engine.clear();
+      second.wake();
+      await restoring;
+      expect(second.texts()).toEqual([]);
+    });
+
+    it("opens a signed-in visitor's latest conversation without connecting first", async () => {
+      const laptop = setup([], undefined, () => 'user:alice');
+      laptop.server.turns.push({ events: [delta('Ships today'), done()] });
+      await laptop.engine.send('order?');
+      const phone = asleep({ server: laptop.server }, () => 'user:alice');
+      const restoring = phone.engine.hydrate();
+      phone.wake();
+      await restoring;
+      expect(phone.texts()).toEqual(['user:order?', 'assistant:Ships today']);
+    });
   });
 });

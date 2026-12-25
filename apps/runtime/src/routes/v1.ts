@@ -1,10 +1,9 @@
 import type { RunEvent } from '@aivoy/protocol';
-import { followRun, parseBearer, RuntimeError, type ContextLoader, type LimitPolicy, type RunManager, type StoredMessage } from '@aivoy/runtime-core';
+import { followRun, parseBearer, publicConfig, RuntimeError, type ContextLoader, type LimitPolicy, type RunManager, type StoredMessage } from '@aivoy/runtime-core';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { corsHeaders, type StreamDeps } from '../http';
-import { publicConfig } from './v2';
 
 export interface V1Deps extends StreamDeps {
   loader: ContextLoader;

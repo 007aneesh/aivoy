@@ -19,6 +19,7 @@ import { ToolRegistry } from './toolRegistry';
 import { runTurn } from './engine';
 import { createConciergeStore, type ConciergeStore } from './store';
 import { loadThread, saveThread, clearThread } from './persistence';
+import type { Readiness } from './readiness';
 import { V2Engine } from '../v2/engine';
 import type { V2Client } from '../v2/client';
 
@@ -31,6 +32,7 @@ interface ProviderValue {
   theme: ThemeConfig;
   context: Record<string, unknown>;
   cardComponents: Record<string, React.ComponentType<{ data: unknown }>>;
+  readiness?: Pick<Readiness, 'waking' | 'subscribe'>;
 }
 
 const Ctx = createContext<ProviderValue | null>(null);
@@ -58,6 +60,8 @@ export interface ConciergeProviderProps {
   persistence?: PersistenceConfig;
   cards?: Record<string, React.ComponentType<{ data: unknown }>>;
   onEvent?: (event: ConciergeEvent) => void;
+  /** Tells a waiting visitor that the chat service is starting. */
+  readiness?: Pick<Readiness, 'waking' | 'subscribe'>;
   children: ReactNode;
 }
 
@@ -72,6 +76,7 @@ export function ConciergeProvider(props: ConciergeProviderProps) {
     persistence = { strategy: 'local' },
     cards = {},
     onEvent,
+    readiness,
     children,
   } = props;
 
@@ -203,6 +208,7 @@ export function ConciergeProvider(props: ConciergeProviderProps) {
     theme,
     context,
     cardComponents: cards,
+    readiness,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -25,6 +25,7 @@ import { createElement, useEffect, useRef, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Concierge } from './ui/Concierge';
 import { proxyAdapter } from './adapters/proxy';
+import { Readiness } from './core/readiness';
 import { V2Client } from './v2/client';
 import type { V2Engine } from './v2/engine';
 import { resolveBuiltinClientTools } from './standalone-tools';
@@ -94,16 +95,16 @@ async function mount(opts: MountOptions): Promise<void> {
   }
 
   const v2 = opts.protocol === 'v2';
+  // Starts at page load, so a sleeping chat service has a head start on the
+  // first message. The config comes from the console and does not wait for it.
+  const readiness = new Readiness({ url: `${host}/embed/v1/ready` });
+  void readiness.check().catch(() => {});
+  const config = await fetchConfig(host, opts.token);
   let client: V2Client | null = null;
-  let config: AssistantConfigPayload;
   if (v2) {
     // The console forwards /embed/v2/* to the runtime's /v2/*.
-    client = new V2Client({ host: `${host}/embed`, publishableKey: opts.token, getUserToken: opts.getUserToken });
-    const pub = await client.connect();
-    config = { ...pub.assistant, theme: pub.assistant.theme as ThemeConfig };
+    client = new V2Client({ host: `${host}/embed`, publishableKey: opts.token, getUserToken: opts.getUserToken, fetch: readiness.fetch });
     active = { client, engine: null };
-  } else {
-    config = await fetchConfig(host, opts.token);
   }
   const theme = { ...(config.theme ?? {}), ...(opts.theme ?? {}) };
 
@@ -112,6 +113,7 @@ async function mount(opts: MountOptions): Promise<void> {
     : proxyAdapter({
         url: `${host}/embed/v1/chat`,
         headers: () => ({ Authorization: `Bearer ${opts.token}` }),
+        fetch: readiness.fetch,
       });
   const cloud = client
     ? {
@@ -143,6 +145,7 @@ async function mount(opts: MountOptions): Promise<void> {
       }}
       theme={theme}
       cards={cards}
+      readiness={readiness}
       tools={mergeClientTools(config.enabledClientTools ?? [])}
       persistence={{ strategy: 'local', key: `aivoy:${opts.token.slice(0, 12)}` }}
     />,

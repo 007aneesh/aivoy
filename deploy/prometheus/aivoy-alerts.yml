@@ -209,6 +209,13 @@ groups:
 
   - name: aivoy-console
     rules:
+      # A service that sleeps when idle answers "not yet" for a minute or so. This is one that does not come up.
+      - alert: AivoyRuntimeNotWaking
+        expr: (sum(increase(aivoy_runtime_probe_total{outcome="waiting"}[10m])) > 12) unless (sum(increase(aivoy_runtime_probe_total{outcome="ready"}[10m])) > 0)
+        labels: { severity: critical }
+        annotations:
+          summary: "The chat runtime does not answer the console"
+          description: "Visitors wait and then see an error. Check that the runtime service is running and that AIVOY_RUNTIME_URL points to it."
       - alert: AivoyCacheInvalidationFailing
         expr: sum by (type) (increase(aivoy_cache_invalidation_failed_total[10m])) > 0
         labels: { severity: warning }

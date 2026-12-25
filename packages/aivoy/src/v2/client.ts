@@ -71,6 +71,8 @@ export class V2Client {
   config: PublicConfig | null = null;
   private session: StoredSession | null = null;
   private pending: Promise<StoredSession> | null = null;
+  /** Raised by `logout`, so a session requested before it is never stored. */
+  private epoch = 0;
   private readonly host: string;
   private readonly storageKey: string;
   private readonly storage: Storage | null;
@@ -110,8 +112,12 @@ export class V2Client {
 
   /** Attaches the signed-in visitor (from `getUserToken`) to the session and its conversations. */
   async identify(): Promise<void> {
+    const epoch = this.epoch;
     const user = await this.userToken();
     if (!user) return;
+    // A session may be starting, for up to minutes when the service sleeps. Join it instead of racing it.
+    await this.pending?.catch(() => {});
+    if (epoch !== this.epoch) return; // Signed out meanwhile.
     if (!this.session) {
       await this.start(user);
       return;
@@ -131,6 +137,8 @@ export class V2Client {
 
   /** Forgets the session. The next call starts an anonymous one (or asks `getUserToken` again). */
   logout(): void {
+    this.epoch++;
+    this.pending = null;
     this.forget();
   }
 
@@ -271,22 +279,25 @@ export class V2Client {
   /** A session with a token that is not about to expire. Concurrent callers share one start or renewal. */
   private async ensureSession(): Promise<StoredSession> {
     if (this.session && this.session.expiresAt - this.now() > RENEW_BEFORE_MS) return this.session;
-    this.pending ??= (async () => {
+    if (this.pending) return this.pending;
+    const pending = this.openSession().finally(() => {
+      if (this.pending === pending) this.pending = null;
+    });
+    this.pending = pending;
+    return pending;
+  }
+
+  private async openSession(): Promise<StoredSession> {
+    const epoch = this.epoch;
+    if (this.session) {
       try {
-        if (this.session) {
-          try {
-            return await this.renew();
-          } catch (e) {
-            if (!(e instanceof V2Error) || e.code !== 'invalid_session') throw e;
-            this.forget();
-          }
-        }
-        return await this.start(await this.userToken());
-      } finally {
-        this.pending = null;
+        return await this.renew();
+      } catch (e) {
+        if (!(e instanceof V2Error) || e.code !== 'invalid_session') throw e;
+        this.forget();
       }
-    })();
-    return this.pending;
+    }
+    return this.start(await this.userToken(), epoch);
   }
 
   /** After a 401: renew, or start over when the session ended. */
@@ -295,32 +306,34 @@ export class V2Client {
     await this.ensureSession();
   }
 
-  private async start(user: string | null): Promise<StoredSession> {
+  private async start(user: string | null, epoch = this.epoch): Promise<StoredSession> {
     const res = await this.doFetch(`${this.host}/v2/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.opts.publishableKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(user ? { user } : {}),
     });
     if (!res.ok) throw await toError(res);
-    return this.store((await res.json()) as SessionResponse);
+    return this.store((await res.json()) as SessionResponse, epoch);
   }
 
   private async renew(user?: string | null): Promise<StoredSession> {
     if (!this.session) return this.start(user ?? (await this.userToken()));
+    const epoch = this.epoch;
     const res = await this.doFetch(`${this.host}/v2/session/refresh`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.session.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(user ? { user } : {}),
     });
     if (!res.ok) throw await toError(res);
-    return this.store((await res.json()) as SessionResponse);
+    return this.store((await res.json()) as SessionResponse, epoch);
   }
 
   private async userToken(): Promise<string | null> {
     return (await this.opts.getUserToken?.()) ?? null;
   }
 
-  private store(body: SessionResponse): StoredSession {
+  private store(body: SessionResponse, epoch: number): StoredSession {
+    if (epoch !== this.epoch) throw new V2Error('signed_out', 'You signed out. Send the message again to start a new chat.', 401, false);
     this.config = body.config;
     this.session = { token: body.token, sessionId: body.sessionId, expiresAt: Date.parse(body.expiresAt), userId: body.user?.id ?? null };
     try {

@@ -2,7 +2,7 @@
 
 Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon and Clerk. Both need Postgres 14+ with pgvector 0.8 or later (16 recommended) and a Clerk instance for console sign-in.
 
-Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs three processes from the same image: `console`, `runtime` and, since M5a, `worker`, which ingests knowledge. The console's `/embed/v1/*` routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502. Without a worker, uploads and crawls wait; chat is unaffected.
+Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs three processes from the same image: `console`, `runtime` and, since M5a, `worker`, which ingests knowledge. The console's `/embed/*` chat routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502. The console itself answers `/embed/v1/config`, so the chat button shows while the runtime starts. Without a worker, uploads and crawls wait; chat is unaffected.
 
 ## Configuration
 
@@ -60,7 +60,7 @@ docker run --rm --env-file .env aivoy doctor                   # optional: check
 
 | Role | Does |
 |---|---|
-| `console` (default) | Next.js console and the widget bundles on `$PORT` (3030). `/embed/v1/*` forwards to the runtime. |
+| `console` (default) | Next.js console and the widget bundles on `$PORT` (3030). Chat under `/embed/*` forwards to the runtime. |
 | `runtime` | Chat runtime on `AIVOY_RUNTIME_PORT` (3040): the v2 API (`/v2/*`) and the v1 embed API. Scale it on its own. |
 | `worker` | Ingests documents and crawls websites. Run one or more; they share the jobs. Serves only health checks, on `AIVOY_WORKER_PORT` (3050): do not expose it. |
 | `services` | Applies pending migrations, then runs `runtime` and `worker` in one container, for small deployments. Run one instance. If either process ends, the container stops so that the host restarts both. |
@@ -108,7 +108,7 @@ Run `pnpm aivoy migrate` against the production database whenever `packages/db/m
 4. Enter the secrets Render asks for. `AIVOY_MASTER_KEY` must be the key of the copied database, or its provider keys cannot be read.
 5. Run the [smoke test](#smoke-test-after-deploy).
 
-- **Free services sleep** after 15 minutes without requests and take a minute or more to wake. The first chat after a pause waits for that. While the runtime service sleeps, uploads and scheduled crawls wait too: open its `/api/health` to wake it. Render says not to use free services for production.
+- **Free services sleep** after 15 minutes without requests and take a minute or more to wake. Opening a page with the widget wakes the runtime service. A message sent before it is up shows "Waking up" and goes out once it is; after three minutes the visitor sees an error. A collection's page in the console wakes it too, and keeps it awake while documents are processing and the page is open. Scheduled crawls wait until something wakes it. Render says not to use free services for production.
 - **Client addresses:** set `AIVOY_TRUST_PROXY` on the runtime before real traffic. With the default 0, everyone behind Render's proxy counts as one address for the rate limits.
 - **Neon compute:** while the worker runs, the database does not suspend. Neon counts compute per project, across branches, so staging uses the same free allowance as production. Do not keep the service awake with an uptime monitor.
 - **For production** on Render, use paid services instead: separate `runtime` and `worker` services, and `migrate` as the runtime's pre-deploy command.
@@ -130,10 +130,11 @@ curl https://YOUR-HOST/api/health
 curl -I https://YOUR-HOST/embed/loader.js
 curl -I https://YOUR-HOST/embed/standalone.js
 curl https://RUNTIME-HOST/api/health
+curl https://YOUR-HOST/embed/v1/ready
 curl -i https://YOUR-HOST/embed/v1/config
 ```
 
-The first five should return 200. The last should return the runtime's `401` (`Missing or malformed Authorization header`): that proves the console reaches the runtime. A `502` means it does not; check `AIVOY_RUNTIME_URL`.
+The first five should return 200. The sixth should return `{"ready":true}`: that proves the console reaches the runtime. `false` means it does not, or that the runtime is still starting; ask again after a minute, then check `AIVOY_RUNTIME_URL`. The last should return `401` (`Missing or malformed Authorization header`): that proves the console reaches the database.
 
 ## Master-key rotation
 
@@ -192,6 +193,7 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 | `AivoyMaintenanceFailing` | warning | Two failed maintenance passes in 30 minutes. See `maintenance.failed`. |
 | `AivoyRateLimitRejectionsHigh` | warning | Over 1 refusal per second for one limit scope. Abuse from one IP or key, or limits too low for real traffic. |
 | `AivoyIdentityRejectionsHigh` | warning | Identity tokens are refused. Usually a revoked or rotated identity key still used by your server, or clock skew. |
+| `AivoyRuntimeNotWaking` | critical | The console asked for minutes and the runtime never answered; visitors see an error. Check the runtime service and `AIVOY_RUNTIME_URL`. See `runtime.not_ready` in the console's logs. The console pushes this metric over OTLP, so it needs a collector. |
 | `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
 | `AivoyWorkerDown` | critical | Uploads and crawls wait. Check the process, `/api/health` and its logs. |
 | `AivoyEmbeddingCredentialRejected` | critical | A provider refused the key a collection uses. Fix it, then press Try again on the failed documents. Until then answers use keyword search only. |

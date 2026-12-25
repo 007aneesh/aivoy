@@ -3,6 +3,7 @@ import { zodToJsonSchema } from '../adapters/util';
 import type { ConciergeEvent, Message } from '../core/types';
 import type { ToolRegistry } from '../core/toolRegistry';
 import type { ConciergeStore } from '../core/store';
+import { abortable } from '../core/readiness';
 import { V2Error, type StreamedEvent, type V2Client } from './client';
 import { applyEvent, fromWire } from './map';
 
@@ -29,6 +30,13 @@ export class V2Engine {
   private conversationId: string | null = null;
   private runId: string | null = null;
   private controller: AbortController | null = null;
+  private creating: Promise<string> | null = null;
+  /** The restore in progress. Never rejects. */
+  private loading: Promise<void> = Promise.resolve();
+  /** Messages on screen that wait for the restore, which must not remove them. */
+  private readonly queued = new Set<string>();
+  /** Raised by `clear`, so a slow answer for the old conversation is dropped. */
+  private epoch = 0;
   private readonly storage: Storage | null;
 
   constructor(private readonly deps: V2EngineDeps) {
@@ -39,41 +47,54 @@ export class V2Engine {
   /**
    * Restores the stored conversation, and follows its run if one is still
    * going. An identified visitor with no stored conversation (a new device)
-   * gets their most recent one.
+   * gets their most recent one. A message sent meanwhile waits for this and
+   * joins the restored conversation.
    */
   async hydrate(): Promise<void> {
-    const { store } = this.deps;
-    if (!this.conversationId && this.deps.client.userId) {
-      try {
-        const latest = (await this.deps.client.listConversations()).conversations[0];
-        if (latest) this.remember(latest.id);
-      } catch (e) {
-        this.report(e);
-        return;
-      }
+    const loading = this.loading.then(() => this.load());
+    this.loading = loading.then(
+      () => {},
+      () => {},
+    );
+    const activeRunId = await loading;
+    if (activeRunId && !this.deps.store.getState().isStreaming) {
+      this.runId = activeRunId;
+      await this.drive((signal) => this.deps.client.follow(activeRunId, 0, signal), this.newAssistant());
     }
-    if (!this.conversationId) return;
-    let convo;
+  }
+
+  /** Loads the conversation into the store. Returns its run when one is still going. */
+  private async load(): Promise<string | null> {
+    const { store, client } = this.deps;
+    const epoch = this.epoch;
+    const show = (messages: Message[]) => store.getState().setMessages([...messages, ...store.getState().messages.filter((m) => this.queued.has(m.id))]);
     try {
-      convo = await this.deps.client.getConversation(this.conversationId);
+      if (!this.conversationId) {
+        await client.connect();
+        const latest = client.userId ? (await client.listConversations()).conversations[0] : undefined;
+        if (epoch !== this.epoch || !latest) return null;
+        this.remember(latest.id);
+      }
+      const convo = await client.getConversation(this.conversationId!);
+      if (epoch !== this.epoch) return null;
+      let messages = convo.messages.map(fromWire);
+      if (convo.activeRunId) {
+        // The run's events rebuild its assistant message; drop the stored partial so it does not show twice.
+        const lastUser = messages.map((m) => m.role).lastIndexOf('user');
+        messages = messages.slice(0, lastUser + 1);
+      }
+      show(messages);
+      return convo.activeRunId ?? null;
     } catch (e) {
+      if (epoch !== this.epoch) return null;
       // Gone (retention, other user, new session): start fresh on the next message.
-      if (e instanceof V2Error && (e.status === 404 || e.status === 403)) {
+      if (this.conversationId && e instanceof V2Error && (e.status === 404 || e.status === 403)) {
         this.forgetConversation();
-        store.getState().reset();
+        show([]);
       } else this.report(e);
-      return;
-    }
-    let messages = convo.messages.map(fromWire);
-    if (convo.activeRunId) {
-      // The run's events rebuild its assistant message; drop the stored partial so it does not show twice.
-      const lastUser = messages.map((m) => m.role).lastIndexOf('user');
-      messages = messages.slice(0, lastUser + 1);
-    }
-    store.getState().setMessages(messages);
-    if (convo.activeRunId) {
-      this.runId = convo.activeRunId;
-      await this.drive((signal) => this.deps.client.follow(convo.activeRunId!, 0, signal), this.newAssistant());
+      return null;
+    } finally {
+      this.queued.clear();
     }
   }
 
@@ -81,11 +102,15 @@ export class V2Engine {
     const trimmed = text.trim();
     const { store, emit } = this.deps;
     if (!trimmed || store.getState().isStreaming) return Promise.resolve();
-    store.getState().appendMessage({ id: localId('u'), role: 'user', parts: [{ kind: 'text', text: trimmed }], createdAt: Date.now() });
+    const id = localId('u');
+    store.getState().appendMessage({ id, role: 'user', parts: [{ kind: 'text', text: trimmed }], createdAt: Date.now() });
     emit({ type: 'message_sent', text: trimmed });
     const assistant = this.newAssistant();
+    this.queued.add(id).add(assistant.id);
     return this.drive(async function* (this: V2Engine, signal: AbortSignal) {
-      const conversationId = await this.ensureConversation();
+      await abortable(this.loading, signal);
+      this.queued.clear();
+      const conversationId = await abortable(this.ensureConversation(), signal);
       yield* this.deps.client.sendMessage(conversationId, trimmed, this.clientTools(), signal);
     }.bind(this), assistant);
   }
@@ -101,6 +126,8 @@ export class V2Engine {
   /** Starts a new conversation. The old one stays on the server. */
   clear(): void {
     this.stop();
+    this.epoch++;
+    this.creating = null;
     this.forgetConversation();
     this.deps.store.getState().reset();
   }
@@ -195,11 +222,19 @@ export class V2Engine {
     }));
   }
 
+  /** The open conversation, or a new one. Callers share one creation. */
   private async ensureConversation(): Promise<string> {
     if (this.conversationId) return this.conversationId;
-    const convo = await this.deps.client.createConversation();
-    this.remember(convo.id);
-    return convo.id;
+    const epoch = this.epoch;
+    const creating = (this.creating ??= this.deps.client.createConversation().then((c) => {
+      if (epoch === this.epoch) this.remember(c.id);
+      return c.id;
+    }));
+    try {
+      return await creating;
+    } finally {
+      if (this.creating === creating) this.creating = null;
+    }
   }
 
   private remember(id: string) {

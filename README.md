@@ -71,7 +71,7 @@ Sign in → paste an LLM key → register a tool (start from a template) → pub
         │  console (Next.js 15)       :3030 │        │  runtime (Hono on Node)    :3040 │
         │  /dashboard   Clerk-gated UI      │  ───▶  │  /embed/v1/chat, /embed/v1/config│
         │  /embed/*.js  widget bundles      │ proxy  │  /v2/*  sessions, conversations, │
-        │  /embed/v1/*  forwards to runtime │        │         runs over SSE            │
+        │  /embed/v1,v2 chat to the runtime │        │         runs over SSE            │
         └──────────────┬────────────────────┘        └──────┬──────────────┬────────────┘
                        │                                     │              │
                        ▼                                     ▼              ▼
