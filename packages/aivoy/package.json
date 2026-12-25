@@ -2,7 +2,7 @@
   "name": "aivoy",
   "version": "0.1.1",
   "description": "Drop-in AI concierge widget for React apps. Streaming, tool calls, custom cards.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "sideEffects": [
     "**/*.css"
@@ -28,7 +28,8 @@
       "import": "./dist/adapters/index.js",
       "require": "./dist/adapters/index.cjs"
     },
-    "./styles.css": "./dist/styles.css"
+    "./styles.css": "./dist/styles.css",
+    "./standalone": "./dist/standalone.global.js"
   },
   "scripts": {
     "build": "tsup",
@@ -36,7 +37,8 @@
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist",
     "test:demo": "cd examples/vanilla && vite",
-    "prepublishOnly": "pnpm run clean && pnpm run typecheck && pnpm run build"
+    "prepublishOnly": "pnpm run clean && pnpm run typecheck && pnpm run build",
+    "test": "vitest run --passWithNoTests"
   },
   "peerDependencies": {
     "react": ">=18",
@@ -46,9 +48,15 @@
     "@google/generative-ai": ">=0.20.0"
   },
   "peerDependenciesMeta": {
-    "@anthropic-ai/sdk": { "optional": true },
-    "openai": { "optional": true },
-    "@google/generative-ai": { "optional": true }
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    },
+    "@google/generative-ai": {
+      "optional": true
+    }
   },
   "dependencies": {
     "zod": "^3.23.8",

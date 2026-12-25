@@ -3,7 +3,7 @@ import {
   createDecipheriv,
   randomBytes,
 } from 'node:crypto';
-import { serverEnv } from './env';
+import { getContainer } from './container';
 
 /**
  * Sealed-secret helper for storing tenant-supplied LLM API keys at rest.
@@ -26,11 +26,10 @@ const KEY_BYTES = 32;
 let cachedMasterKey: Buffer | null = null;
 function masterKey(): Buffer {
   if (cachedMasterKey) return cachedMasterKey;
-  const raw = Buffer.from(serverEnv.AIVOY_MASTER_KEY, 'base64');
+  // Length is validated by @aivoy/config at startup; keep the guard for direct callers.
+  const raw = Buffer.from(getContainer().config.secrets.masterKey, 'base64');
   if (raw.length !== KEY_BYTES) {
-    throw new Error(
-      `AIVOY_MASTER_KEY must decode to ${KEY_BYTES} bytes (got ${raw.length})`,
-    );
+    throw new Error(`AIVOY_MASTER_KEY must decode to ${KEY_BYTES} bytes (got ${raw.length})`);
   }
   cachedMasterKey = raw;
   return cachedMasterKey;

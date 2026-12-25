@@ -1,0 +1,14 @@
+**/node_modules
+**/.next
+**/dist
+**/.turbo
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.github
+.claude
+docs
+*.log
+apps/cloud/public/embed/standalone.js
+packages/aivoy/examples

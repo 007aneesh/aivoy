@@ -1,4 +1,4 @@
-import type { ProviderCredential } from '@/db/schema';
+import type { ProviderCredential } from '@aivoy/db/schema';
 import type { ProviderChunk, ProviderRunArgs } from '../types';
 import { runOpenAI } from './openai';
 import { runAnthropic } from './anthropic';

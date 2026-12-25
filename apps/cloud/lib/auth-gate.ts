@@ -1,5 +1,5 @@
 import { auth } from '@clerk/nextjs/server';
-import type { Tenant } from '@/db/schema';
+import type { Tenant } from '@aivoy/db/schema';
 import { getOrCreateTenant } from './tenant';
 
 /**

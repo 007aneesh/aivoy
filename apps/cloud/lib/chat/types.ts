@@ -3,7 +3,7 @@
  * NDJSON ChatChunk stream that this module emits.
  */
 
-import type { ProviderCredential, Tool, Tenant, IntegrationToken, Assistant } from '@/db/schema';
+import type { ProviderCredential, Tool, Tenant, IntegrationToken, Assistant } from '@aivoy/db/schema';
 
 /** A tool in its server-side shape: input is JSON Schema (not zod). */
 export interface ServerTool {

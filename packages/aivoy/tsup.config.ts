@@ -40,6 +40,7 @@ export default defineConfig([
   // ───────────────────────────────────────────────────────────────────
   // Standalone IIFE: bundles React + ReactDOM + widget + CSS into one file
   // so a host site can install via <script src="…/embed/standalone.js">.
+  // The cloud app serves dist/standalone.global.js directly; nothing is copied.
   // ───────────────────────────────────────────────────────────────────
   {
     entry: { standalone: 'src/standalone.tsx' },
@@ -58,22 +59,6 @@ export default defineConfig([
     publicDir: false,
     define: {
       'process.env.NODE_ENV': '"production"',
-    },
-    async onSuccess() {
-      // Mirror the standalone bundle into the cloud's public/embed dir so
-      // Next.js serves it statically. Best-effort — ignored if cloud isn't present.
-      const target = '../../apps/cloud/public/embed/standalone.js';
-      const source = 'dist/standalone.global.js';
-      try {
-        const { copyFileSync, mkdirSync, existsSync } = await import('node:fs');
-        if (existsSync(source)) {
-          mkdirSync('../../apps/cloud/public/embed', { recursive: true });
-          copyFileSync(source, target);
-          console.log(`[tsup] copied standalone → ${target}`);
-        }
-      } catch (e) {
-        console.warn('[tsup] standalone copy failed:', e);
-      }
     },
     esbuildOptions(opts) {
       // Strip the `?inline` suffix from any CSS import so the .css loader matches.

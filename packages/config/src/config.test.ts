@@ -1,0 +1,119 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ConfigError, describeConfig, isLocalDatabaseUrl, loadConfig, loadEnvFiles, redactUrl } from './index';
+
+const KEY = Buffer.alloc(32, 7).toString('base64');
+
+const fullEnv = {
+  NODE_ENV: 'production',
+  DATABASE_URL: 'postgres://aivoy:dbpass@db.example.com:5432/aivoy',
+  AIVOY_MASTER_KEY: KEY,
+  CLERK_SECRET_KEY: 'sk_test_x',
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_x',
+  NEXT_PUBLIC_APP_URL: 'https://aivoy.example.com',
+};
+
+describe('loadConfig', () => {
+  it('maps env vars onto the nested config and applies defaults', () => {
+    const c = loadConfig({ env: fullEnv });
+    expect(c.env).toBe('production');
+    expect(c.database.url).toBe(fullEnv.DATABASE_URL);
+    expect(c.database.ssl).toBe('auto');
+    expect(c.telemetry).toMatchObject({ serviceName: 'aivoy', logLevel: 'info', sampleRatio: 1 });
+    expect(c.telemetry.otlpEndpoint).toBeUndefined();
+    expect(c.redis).toBeUndefined();
+    expect(c.app.publicUrl).toBe('https://aivoy.example.com');
+  });
+
+  it('reports every problem at once', () => {
+    let err: unknown;
+    try {
+      loadConfig({ env: { NODE_ENV: 'production' } });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ConfigError);
+    const issues = (err as ConfigError).issues.join('\n');
+    expect(issues).toContain('DATABASE_URL is required');
+    expect(issues).toContain('AIVOY_MASTER_KEY is required');
+    expect(issues).toContain('CLERK_SECRET_KEY is required');
+    expect(issues).toContain('NEXT_PUBLIC_APP_URL is required');
+  });
+
+  it('rejects a master key that is not 32 bytes', () => {
+    const short = Buffer.alloc(16).toString('base64');
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_MASTER_KEY: short } })).toThrow(/exactly 32 bytes/);
+  });
+
+  it('rejects non-postgres database URLs', () => {
+    expect(() => loadConfig({ env: { ...fullEnv, DATABASE_URL: 'mysql://x@y/z' } })).toThrow(/postgres:\/\//);
+  });
+
+  it('database scope needs only the database URL', () => {
+    const c = loadConfig({ scope: 'database', env: { DATABASE_URL: 'postgres://a@localhost/b' } });
+    expect(c.database.url).toBe('postgres://a@localhost/b');
+    expect('auth' in c).toBe(false);
+  });
+
+  it('treats empty strings as unset so defaults apply', () => {
+    const c = loadConfig({ env: { ...fullEnv, LOG_LEVEL: '', OTEL_EXPORTER_OTLP_ENDPOINT: '', REDIS_URL: '' } });
+    expect(c.telemetry.logLevel).toBe('info');
+    expect(c.telemetry.otlpEndpoint).toBeUndefined();
+    expect(c.redis).toBeUndefined();
+  });
+
+  it('returns a frozen object', () => {
+    const c = loadConfig({ env: fullEnv });
+    expect(Object.isFrozen(c)).toBe(true);
+    expect(Object.isFrozen(c.database)).toBe(true);
+  });
+});
+
+describe('describeConfig', () => {
+  it('never prints secrets', () => {
+    const c = loadConfig({ env: { ...fullEnv, REDIS_URL: 'redis://:redispass@cache:6379' } });
+    const report = describeConfig(c).join('\n');
+    expect(report).not.toContain('dbpass');
+    expect(report).not.toContain('redispass');
+    expect(report).not.toContain(KEY);
+    expect(report).not.toContain('sk_test_x');
+    expect(report).toContain('database: postgres://aivoy:***@db.example.com:5432/aivoy (remote, ssl=auto)');
+    expect(report).toContain('cache: redis');
+  });
+});
+
+describe('helpers', () => {
+  it('detects local database hosts', () => {
+    expect(isLocalDatabaseUrl('postgres://a@localhost:5433/b')).toBe(true);
+    expect(isLocalDatabaseUrl('postgres://a@postgres:5432/b')).toBe(true);
+    expect(isLocalDatabaseUrl('postgres://a@ep-x.neon.tech/b')).toBe(false);
+    expect(isLocalDatabaseUrl('postgres://a@mylocalhost.com/b')).toBe(false);
+  });
+
+  it('redacts passwords', () => {
+    expect(redactUrl('postgres://u:p@h/d')).toBe('postgres://u:***@h/d');
+    expect(redactUrl('not a url')).toBe('<malformed url>');
+  });
+});
+
+describe('loadEnvFiles', () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  it('loads .env.local before .env and never overwrites existing values', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aivoy-env-'));
+    writeFileSync(join(dir, '.env'), 'AIVOY_T_A=from-env\nAIVOY_T_B=from-env\nAIVOY_T_C=from-env\n');
+    writeFileSync(join(dir, '.env.local'), 'AIVOY_T_A=from-local\n');
+    process.env.NODE_ENV = 'development';
+    process.env.AIVOY_T_C = 'preset';
+    const loaded = loadEnvFiles(dir);
+    expect(loaded.map((f) => f.slice(dir.length + 1))).toEqual(['.env.local', '.env']);
+    expect(process.env.AIVOY_T_A).toBe('from-local');
+    expect(process.env.AIVOY_T_B).toBe('from-env');
+    expect(process.env.AIVOY_T_C).toBe('preset');
+  });
+});

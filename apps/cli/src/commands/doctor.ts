@@ -1,0 +1,121 @@
+import { existsSync } from 'node:fs';
+import { connect } from 'node:net';
+import { join } from 'node:path';
+import postgres from 'postgres';
+import { ConfigError, isLocalDatabaseUrl, loadConfig, redactUrl, type Env } from '@aivoy/config';
+import { migrationStatus } from '@aivoy/db';
+import { dockerRunning } from '../exec';
+import type { Output, Status } from '../ui';
+
+export interface Check {
+  status: Exclude<Status, 'info'>;
+  label: string;
+  detail?: string;
+}
+
+export interface DoctorOptions {
+  root: string;
+  env?: Env;
+  out: Output;
+  checkDocker?: (cwd: string) => boolean;
+}
+
+function tcpReachable(url: string, timeoutMs = 2000): Promise<boolean> {
+  return new Promise((resolve) => {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      resolve(false);
+      return;
+    }
+    const port = Number(u.port) || (u.protocol === 'https:' ? 443 : u.protocol === 'rediss:' ? 6380 : u.protocol === 'redis:' ? 6379 : 80);
+    const socket = connect({ host: u.hostname, port, timeout: timeoutMs });
+    const done = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
+
+/** Runs every check and returns them. Never throws. */
+export async function runChecks({ root, env = process.env, checkDocker = dockerRunning }: Omit<DoctorOptions, 'out'>): Promise<Check[]> {
+  const checks: Check[] = [];
+  const add = (c: Check) => checks.push(c);
+
+  const major = Number(process.versions.node.split('.')[0]);
+  add(major >= 20 ? { status: 'ok', label: `Node ${process.versions.node}` } : { status: 'fail', label: `Node ${process.versions.node}`, detail: 'aivoy needs Node 20 or newer' });
+
+  // Containers get configuration from the environment, not files or a Docker daemon.
+  const inContainer = env.AIVOY_IN_CONTAINER === '1';
+  if (!inContainer) add(existsSync(join(root, '.env')) ? { status: 'ok', label: '.env present' } : { status: 'warn', label: 'no .env', detail: 'run `pnpm aivoy init`, or provide the variables in the environment' });
+
+  try {
+    loadConfig({ env });
+    add({ status: 'ok', label: 'configuration valid' });
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    add({ status: 'fail', label: 'configuration invalid', detail: e.issues.join('; ') });
+  }
+
+  let database: { url: string; ssl: 'auto' | 'require' | 'disable' } | null = null;
+  try {
+    database = loadConfig({ env, scope: 'database' }).database;
+  } catch {
+    // Already reported above.
+  }
+
+  if (database) {
+    if (!inContainer && isLocalDatabaseUrl(database.url)) {
+      add(checkDocker(root) ? { status: 'ok', label: 'Docker running' } : { status: 'warn', label: 'Docker not running', detail: 'needed for the local Postgres in docker-compose.yml' });
+    }
+    const sql = postgres(database.url, { max: 1, connect_timeout: 5, ssl: database.ssl === 'disable' || (database.ssl === 'auto' && isLocalDatabaseUrl(database.url)) ? false : 'require', onnotice: () => {} });
+    try {
+      const [row] = await sql<{ v: string }[]>`select current_setting('server_version_num') as v`;
+      const num = Number(row?.v ?? 0);
+      const version = `${Math.floor(num / 10000)}`;
+      add(num >= 140000 ? { status: 'ok', label: `Postgres ${version} reachable`, detail: redactUrl(database.url) } : { status: 'fail', label: `Postgres ${version}`, detail: 'aivoy needs Postgres 14 or newer' });
+
+      const [vec] = await sql<{ n: number }[]>`select count(*)::int as n from pg_available_extensions where name = 'vector'`;
+      add(vec?.n ? { status: 'ok', label: 'pgvector available' } : { status: 'warn', label: 'pgvector not installed', detail: 'needed for knowledge search (v2 M5); use the pgvector/pgvector image' });
+
+      try {
+        const status = await migrationStatus(database);
+        add(status.pending.length === 0 ? { status: 'ok', label: `migrations up to date (${status.applied})` } : { status: 'warn', label: `${status.pending.length} migration(s) pending`, detail: 'run `pnpm aivoy migrate`' });
+      } catch (e) {
+        add({ status: 'fail', label: 'migration status unknown', detail: e instanceof Error ? e.message : String(e) });
+      }
+    } catch (e) {
+      add({ status: 'fail', label: 'Postgres unreachable', detail: `${redactUrl(database.url)}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      await sql.end({ timeout: 1 }).catch(() => {});
+    }
+  }
+
+  if (existsSync(join(root, 'packages/aivoy'))) {
+    add(existsSync(join(root, 'packages/aivoy/dist/standalone.global.js')) ? { status: 'ok', label: 'widget bundle built' } : { status: 'warn', label: 'widget bundle not built', detail: 'run `pnpm build` (or `pnpm aivoy dev`, which builds it)' });
+  }
+
+  if (env.REDIS_URL) {
+    add((await tcpReachable(env.REDIS_URL)) ? { status: 'ok', label: 'Redis reachable' } : { status: 'warn', label: 'Redis unreachable', detail: redactUrl(env.REDIS_URL) });
+  }
+  if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
+    add((await tcpReachable(env.OTEL_EXPORTER_OTLP_ENDPOINT)) ? { status: 'ok', label: 'OTLP endpoint reachable' } : { status: 'warn', label: 'OTLP endpoint unreachable', detail: env.OTEL_EXPORTER_OTLP_ENDPOINT });
+  }
+
+  return checks;
+}
+
+/** Prints every check. Exit code 1 when any check failed, 0 otherwise (warnings included). */
+export async function doctor(opts: DoctorOptions): Promise<number> {
+  const checks = await runChecks(opts);
+  for (const c of checks) opts.out.status(c.status, c.label, c.detail);
+  const failed = checks.filter((c) => c.status === 'fail').length;
+  const warned = checks.filter((c) => c.status === 'warn').length;
+  opts.out.line();
+  opts.out.line(failed ? `${failed} problem(s), ${warned} warning(s)` : warned ? `ready, ${warned} warning(s)` : 'ready');
+  return failed ? 1 : 0;
+}

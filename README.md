@@ -36,12 +36,11 @@ The whole stack is open and self-hostable: a multi-tenant Next.js cloud, a publi
 
 ```bash
 pnpm install
-docker compose up -d                       # local Postgres
-cp apps/cloud/.env.example apps/cloud/.env # add CLERK + AIVOY_MASTER_KEY
-pnpm --filter @aivoy/cloud db:migrate
-pnpm --filter aivoy build                  # builds the embed bundle
-pnpm --filter @aivoy/cloud dev             # http://localhost:3030
+pnpm aivoy init    # writes .env with a new master key; add your Clerk keys to it
+pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030
 ```
+
+`pnpm aivoy doctor` checks Node, configuration, the database, pgvector and migrations, and tells you what to fix.
 
 Sign in → paste an LLM key → register a tool (start from a template) → generate a token → drop the snippet into any HTML file. End-to-end in five minutes.
 
@@ -113,75 +112,66 @@ Per-request flow: visitor types → widget streams to `/embed/v1/chat` → aivoy
 ## Repository
 
 ```
-aiv/
+aivoy/
 ├─ apps/
-│  └─ cloud/                              Next.js 15 SaaS app
-│     ├─ app/
-│     │  ├─ embed/v1/{config,chat}/       public widget endpoints
-│     │  ├─ (app)/dashboard/              Clerk-gated workspace
-│     │  │  ├─ assistant/                 identity, theming, system prompt
-│     │  │  ├─ providers/                 LLM credentials (sealed)
-│     │  │  ├─ tools/                     webhook tool registry
-│     │  │  ├─ tokens/                    public-key issuance
-│     │  │  ├─ playground/                live chat against your config
-│     │  │  └─ usage/                     per-token spend + caps
-│     │  └─ docs/                         integration guide
-│     ├─ lib/chat/                        provider streams, webhook signing, engine
-│     ├─ db/                              Drizzle schema + migrations
-│     └─ cloudflare-worker.js             reverse-proxy for *.vercel.app WAF dodge
+│  ├─ cloud/                Next.js console + public embed API (/embed/*)
+│  │  ├─ app/embed/         widget endpoints: loader.js, standalone.js, v1/config, v1/chat
+│  │  ├─ app/(app)/dashboard/  Clerk-gated workspace
+│  │  ├─ lib/chat/          provider streams, webhook signing, engine
+│  │  └─ instrumentation*.ts   boots the container at server start
+│  └─ cli/                  `aivoy` CLI: init, dev, migrate, doctor
 ├─ packages/
-│  └─ aivoy/                              npm widget package
-│     ├─ src/
-│     │  ├─ standalone.tsx                IIFE bundle entry (window.Aivoy.mount)
-│     │  ├─ ui/                           Concierge, MessageBubble, cards/
-│     │  └─ adapters/                     proxy adapter for the chat endpoint
-│     └─ tsup.config.ts
-├─ docker-compose.yml                     local Postgres
-└─ DEPLOY.md
+│  ├─ aivoy/                embeddable widget (npm), standalone IIFE bundle
+│  ├─ config/               typed config schema, .env loading, startup report
+│  ├─ container/            composition root and service lifecycle
+│  ├─ db/                   Drizzle schema, migrations (meta committed), database factory
+│  └─ observability/        structured logger, OpenTelemetry setup
+├─ deploy/docker/           image entrypoint (roles: console, migrate, doctor, cli)
+├─ docs/architecture/       v2 design and ADRs
+├─ Dockerfile               one image for every role
+└─ docker-compose.yml       local Postgres (pgvector); `--profile app` runs the image
 ```
 
 ## Local development
 
 ### Prereqs
 - Node 20+, pnpm 9+
-- Docker (or a Neon connection string)
+- Docker (or your own Postgres 16 with pgvector)
 
 ### Setup
 ```bash
 pnpm install
-cp apps/cloud/.env.example apps/cloud/.env
-# fill in CLERK_* keys (free dev instance at clerk.com)
-# generate AIVOY_MASTER_KEY:
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-
-docker compose up -d
-pnpm --filter @aivoy/cloud db:migrate
-pnpm --filter aivoy build         # builds the standalone bundle
-pnpm --filter @aivoy/cloud dev    # → http://localhost:3030
+pnpm aivoy init    # creates .env from .env.example with a fresh AIVOY_MASTER_KEY
+# fill in NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY (free dev instance at clerk.com)
+pnpm aivoy dev
 ```
+
+All configuration lives in the repo-root `.env` and is validated once at startup by `@aivoy/config`. A missing or invalid value stops the process with every problem listed. `apps/cloud/.env` is still read for compatibility and takes precedence.
+
+### Commands
+```bash
+pnpm aivoy dev             # Postgres + migrations + console + widget watch
+pnpm aivoy migrate         # apply migrations (--status to list pending)
+pnpm aivoy doctor          # diagnose configuration and dependencies
+pnpm db:generate           # write a migration after editing packages/db/src/schema.ts
+pnpm typecheck && pnpm test && pnpm build
+```
+
+Set `TEST_DATABASE_URL` to also run the database tests. Each run creates its own `aivoy_test_*` database.
 
 ### Working on the widget
-```bash
-pnpm --filter aivoy dev   # tsup watch — rebuilds on edit
-# the cloud's /embed/standalone.js auto-updates from the rebuild
-```
+`pnpm aivoy dev` runs `tsup --watch` for the widget. The console serves `packages/aivoy/dist/standalone.global.js` at `/embed/standalone.js` directly, so rebuilds show up on reload. Nothing is copied or committed.
 
-The widget's IIFE bundle ships its own React+ReactDOM, so changes there don't require restarting the cloud.
-
-### Type checking
-```bash
-pnpm -r typecheck
-```
+### Health
+- `GET /api/live`: the process is up.
+- `GET /api/health`: readiness. 503 when a required dependency (the database) fails. Details go to the log, not the response.
 
 ## Deployment
 
-Production runs on Vercel (cloud) + Cloudflare Workers (proxy) + Neon (Postgres) + Clerk (auth). Step-by-step in [DEPLOY.md](./DEPLOY.md).
+Two supported paths, both in [DEPLOY.md](./DEPLOY.md):
 
-The Vercel build runs both packages in order:
-```jsonc
-"vercel-build": "pnpm --filter aivoy build && next build"
-```
-…so the widget's standalone bundle is regenerated on every deploy and shipped from `/embed/standalone.js`.
+- **Docker:** one image with roles (`console`, `migrate`, `doctor`). Runs anywhere containers run.
+- **Vercel + Neon + Clerk:** `vercel.json` builds through Turborepo, so the widget bundle is rebuilt on every deploy.
 
 ## Roadmap
 
@@ -193,4 +183,4 @@ The Vercel build runs both packages in order:
 
 ## License
 
-MIT.
+[Apache License 2.0](./LICENSE). See [CONTRIBUTING.md](./CONTRIBUTING.md) to get involved and [SECURITY.md](./SECURITY.md) to report a vulnerability.

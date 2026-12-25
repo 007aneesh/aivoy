@@ -8,6 +8,6 @@ Each ADR records one significant decision: the context, the options considered, 
 | [0002](./0002-redis-optional.md) | Postgres required, Redis optional | Proposed |
 | [0003](./0003-ai-sdk-provider-layer.md) | Use the Vercel AI SDK as the provider layer | Proposed |
 | [0004](./0004-console-auth-provider.md) | Console authentication behind a provider port, better-auth by default | Proposed |
-| [0005](./0005-license-model.md) | License model | Proposed |
+| [0005](./0005-license-model.md) | License model | Accepted |
 
 Template: copy any ADR and keep the sections Context, Options, Decision, Consequences.
