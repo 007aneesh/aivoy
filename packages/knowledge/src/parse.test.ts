@@ -62,6 +62,11 @@ describe('createThreadParser', () => {
     await expect(parse(fixture('scanned.pdf'), MIME.pdf)).rejects.toThrow(PermanentError);
   });
 
+  it('refuses a file nested too deeply, without asking for a retry', async () => {
+    const deep = '<div>'.repeat(30_000) + 'x';
+    await expect(createThreadParser({ entry })(text(deep), MIME.html)).rejects.toThrow(new PermanentError('This file is nested too deeply to read.'));
+  });
+
   it('stops a parser that never finishes or eats all memory', async () => {
     const js = (code: string) => new URL(`data:text/javascript,${encodeURIComponent(code)}`);
     await expect(createThreadParser({ entry: js('for(;;);'), timeoutMs: 300 })(text('x'), MIME.text)).rejects.toThrow(/took longer than/);

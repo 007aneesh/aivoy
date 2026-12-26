@@ -53,8 +53,15 @@ export async function startTelemetry(config: TelemetryConfig, attributes: Record
   const readers: MetricReader[] = [];
   if (config.metricsPort) {
     const { PrometheusExporter } = await import('@opentelemetry/exporter-prometheus');
-    const exporter = new PrometheusExporter({ port: config.metricsPort, preventServerStart: true });
-    await exporter.startServer();
+    const { createServer } = await import('node:http');
+    // The exporter's own server ends the process on a malformed request (GHSA-q7rr-3cgh-j5r3).
+    const exporter = new PrometheusExporter({ preventServerStart: true });
+    const server = createServer((req, res) => {
+      if (req.url?.split('?')[0] === '/metrics') exporter.getMetricsRequestHandler(req, res);
+      else res.writeHead(404).end();
+    }).unref();
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(config.metricsPort, resolve));
+    stops.push(() => new Promise((resolve) => server.close(() => resolve())));
     readers.push(exporter);
   }
   if (endpoint) {

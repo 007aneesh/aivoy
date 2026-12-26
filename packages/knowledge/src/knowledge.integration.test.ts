@@ -13,7 +13,7 @@ import { saveDocument } from './documents';
 import { parseDocument } from './parse';
 import { createWorkerBoss, JobSender, migrateQueue, queueLagSeconds } from './queue';
 import { createSafeFetch } from './safe-fetch';
-import { KnowledgeWorker } from './worker';
+import { createThreadPageReader, KnowledgeWorker } from './worker';
 
 const url = process.env.TEST_DATABASE_URL;
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -53,6 +53,7 @@ describe.skipIf(!url)('knowledge jobs', () => {
       blobs,
       jobs,
       parse: parseDocument,
+      pages: createThreadPageReader({ entry: new URL('./parse-thread.dev.mjs', import.meta.url), timeoutMs: 4_000 }),
       fetch: createSafeFetch({ allowPrivate: true }),
       openCredential: async () => ({ provider: 'openai', baseUrl: null, apiKey: 'sk' }),
       embedder: {
@@ -317,8 +318,31 @@ describe.skipIf(!url)('knowledge jobs', () => {
       await crawl(source.id);
       expect(await uris(source.id)).toEqual(['/one', '/two']);
       pages['/two'] = { status: 500 };
-      expect((await crawl(source.id)).error).toBe('1 page(s) could not be fetched.');
+      expect((await crawl(source.id)).error).toBe('1 page(s) could not be read.');
       expect(await uris(source.id)).toEqual(['/one', '/two']);
+    });
+
+    it('gives up on a page made to exhaust the parser, and crawls the rest without blocking the process', async () => {
+      pages = {
+        '/': { body: html('Home', ['/deep', '/fine']) },
+        '/deep': { body: '<div>'.repeat(100_000) + '<a href="/from-deep">x</a>' },
+        '/fine': { body: html('Fine') },
+      };
+      const { source } = await seed('crawl', { url: base });
+      await start();
+      let last = performance.now();
+      let longest = 0;
+      const beat = setInterval(() => {
+        longest = Math.max(longest, performance.now() - last);
+        last = performance.now();
+      }, 20);
+      try {
+        expect(await crawl(source.id)).toMatchObject({ status: 'idle', error: '1 page(s) could not be read.' });
+      } finally {
+        clearInterval(beat);
+      }
+      expect(await uris(source.id)).toEqual(['/', '/fine']);
+      expect(longest).toBeLessThan(1_000);
     });
 
     it('stops at the page limit and explains a site it cannot read', async () => {
