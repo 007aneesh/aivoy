@@ -93,7 +93,7 @@ On Kubernetes, run `migrate` as a Job (or init container) per release, and `cons
 3. Run the `runtime` and `worker` containers on a host for long-lived processes (Fly.io, Render, Railway, ECS, Kubernetes) with the same `DATABASE_URL` and `AIVOY_MASTER_KEY`.
 4. Add the variables from the table above to Vercel, with `AIVOY_RUNTIME_URL` set to the runtime's URL, and deploy.
 
-Vercel forwards `/embed/v1/chat` to the runtime, so each chat is still one long-lived function invocation on Vercel. Hobby's execution limit is too small for production; use Pro, or point v2 clients at the runtime directly.
+Vercel forwards `/embed/v1/chat` to the runtime, so each chat is still one long-lived function invocation on Vercel. A function may run for 300 seconds, on Hobby too, and aivoy stops a run after 120 (`AIVOY_RUN_MAX_MS`).
 
 Vercel refuses request bodies over 4.5 MB, so larger knowledge uploads need the console on another host.
 
@@ -129,6 +129,31 @@ So each service needs `AIVOY_TRUST_PROXY` set to the number of proxies in front 
 With too low a number, visitors share one limit. With too high a number, a visitor can make an address up.
 
 To measure another host, set the runtime's number to 6 and send `POST /v2/session` straight to it with nine made-up addresses in `X-Forwarded-For`. Then read the newest `ip:` key in `rate_limit_buckets`. If it is the made-up address in place `n`, the host appends `n - 4`. If it is your own address, it appends 6.
+
+## Beta
+
+A second copy of aivoy for invited testers, next to the live site and sharing nothing with it: its own Neon project, Clerk application, master key, Vercel project and Render service. All of them fit free plans. Both hosts deploy the `beta` branch.
+
+1. **Neon:** create a new project in AWS US East 1 (N. Virginia), near the runtime. Set its compute size to 0.25 CU, minimum and maximum: the free plan's 100 CU-hours then last 400 hours a month. Copy the **direct** connection string (without `-pooler`) and the pooled one.
+2. **Clerk:** create a new application and set its access mode to Invite-only. A development instance allows 100 users.
+3. **Master key:** run `openssl rand -base64 32` and store the result in a password manager. Vercel and Render cannot show it again, and without it every stored provider key is lost.
+4. **Render:** New > Blueprint, this repository, branch `beta`, Blueprint path `deploy/render/beta.yaml`. Enter the direct connection string, the master key and Clerk's publishable key. The first start creates the tables.
+5. **Vercel:** import this repository again as `aivoy-beta`, with root directory `apps/cloud`. Add these for the **Production** environment only, so that previews cannot reach the beta's database:
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | The pooled connection string |
+   | `AIVOY_MASTER_KEY` | The same key as on Render |
+   | `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | From the new Clerk application |
+   | `NEXT_PUBLIC_APP_URL` | The project's address, such as `https://aivoy-beta.vercel.app` |
+   | `AIVOY_RUNTIME_URL` | The Render service's address |
+
+   Then set the production branch to `beta` and deploy that branch. The import itself deploys `main`, which is v1 and does not work on this database.
+6. Run the [smoke test](#smoke-test-after-deploy), then invite testers in Clerk.
+
+- **To update it,** merge into `beta`. Start the Render deploy by hand first: it applies the migrations that the console needs. Then promote or redeploy on Vercel if its build finished earlier.
+- **It stops for the rest of the month** when Neon's 400 hours or Render's 750 (shared with staging) are used up. The runtime keeps the database awake, and both sleep after about 15 minutes without visitors.
+- **Tell testers** that the first message after a quiet time takes 20 to 60 seconds, and not to send personal data through a free Gemini key: Google's reviewers may read it.
 
 ## Migrations
 
