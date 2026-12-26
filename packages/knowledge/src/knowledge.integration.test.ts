@@ -13,7 +13,7 @@ import { saveDocument } from './documents';
 import { parseDocument } from './parse';
 import { createWorkerBoss, JobSender, migrateQueue, queueLagSeconds } from './queue';
 import { createSafeFetch } from './safe-fetch';
-import { KnowledgeWorker } from './worker';
+import { createThreadPageReader, KnowledgeWorker } from './worker';
 
 const url = process.env.TEST_DATABASE_URL;
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -44,7 +44,7 @@ describe.skipIf(!url)('knowledge jobs', () => {
   let embed: (req: EmbedRequest) => Promise<void> = async () => {};
   const vector = (text: string) => Array.from({ length: 1536 }, (_, i) => (i === text.length % 1536 ? 1 : 0.001));
 
-  const start = async () => {
+  const start = async (pageTimeoutMs?: number) => {
     worker = new KnowledgeWorker({
       db: database.db,
       boss: createWorkerBoss({ url: dbUrl, ssl: 'auto' }, () => {}),
@@ -53,6 +53,7 @@ describe.skipIf(!url)('knowledge jobs', () => {
       blobs,
       jobs,
       parse: parseDocument,
+      pages: createThreadPageReader({ entry: new URL('./parse-thread.dev.mjs', import.meta.url), timeoutMs: pageTimeoutMs }),
       fetch: createSafeFetch({ allowPrivate: true }),
       openCredential: async () => ({ provider: 'openai', baseUrl: null, apiKey: 'sk' }),
       embedder: {
@@ -270,7 +271,7 @@ describe.skipIf(!url)('knowledge jobs', () => {
       await database.db.update(schema.kbSources).set({ lastSyncedAt: null }).where(eq(schema.kbSources.id, sourceId));
       await jobs.send(database.db, 'kb.crawl', { sourceId }, sourceId);
       const read = async () => (await database.db.select().from(schema.kbSources).where(eq(schema.kbSources.id, sourceId)))[0]!;
-      await expect.poll(async () => (await read()).lastSyncedAt, { timeout: 20_000 }).not.toBeNull();
+      await expect.poll(async () => (await read()).lastSyncedAt, { timeout: 45_000 }).not.toBeNull();
       return read();
     };
     const uris = async (sourceId: string) =>
@@ -317,9 +318,33 @@ describe.skipIf(!url)('knowledge jobs', () => {
       await crawl(source.id);
       expect(await uris(source.id)).toEqual(['/one', '/two']);
       pages['/two'] = { status: 500 };
-      expect((await crawl(source.id)).error).toBe('1 page(s) could not be fetched.');
+      expect((await crawl(source.id)).error).toBe('1 page(s) could not be read.');
       expect(await uris(source.id)).toEqual(['/one', '/two']);
     });
+
+    it('gives up on a page made to exhaust the parser, and crawls the rest without blocking the process', async () => {
+      pages = {
+        '/': { body: html('Home', ['/deep', '/fine']) },
+        '/deep': { body: '<div>'.repeat(100_000) + '<a href="/from-deep">x</a>' },
+        '/fine': { body: html('Fine') },
+      };
+      const { source } = await seed('crawl', { url: base });
+      // Reading the hostile page takes about a minute; starting a thread from source takes seconds on a busy machine.
+      await start(12_000);
+      let last = performance.now();
+      let longest = 0;
+      const beat = setInterval(() => {
+        longest = Math.max(longest, performance.now() - last);
+        last = performance.now();
+      }, 20);
+      try {
+        expect(await crawl(source.id)).toMatchObject({ status: 'idle', error: '1 page(s) could not be read.' });
+      } finally {
+        clearInterval(beat);
+      }
+      expect(await uris(source.id)).toEqual(['/', '/fine']);
+      expect(longest).toBeLessThan(3_000);
+    }, 60_000);
 
     it('stops at the page limit and explains a site it cannot read', async () => {
       pages = { '/': { body: html('Home', Array.from({ length: 20 }, (_, i) => `/p${i}`)) }, ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`/p${i}`, { body: html(`P${i}`) }])) };

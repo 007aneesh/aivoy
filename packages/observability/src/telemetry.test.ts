@@ -1,4 +1,4 @@
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { metrics } from '@opentelemetry/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { lazyMeter } from './metrics';
@@ -50,6 +50,22 @@ describe('startTelemetry', () => {
     expect(text).toMatch(/^target_info\{.*service_name="aivoy-test"/m);
     // The trap lazyMeter exists for: a meter taken before the provider never reports.
     expect(text).not.toContain('aivoy_test_eager');
+  });
+
+  it('survives a malformed request', async () => {
+    const port = await freePort();
+    const telemetry = await startTelemetry({ ...base, metricsPort: port });
+    stop = () => telemetry.shutdown();
+    const ask = (path: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = connect(port, '127.0.0.1', () => socket.end(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+        let answer = '';
+        socket.on('data', (d) => (answer += d)).on('close', () => resolve(answer.split('\r\n')[0]!)).on('error', reject);
+      });
+    // An absolute address the URL parser rejects used to end the process.
+    expect(await ask('http://[')).toBe('HTTP/1.1 404 Not Found');
+    expect(await ask('//')).toBe('HTTP/1.1 404 Not Found');
+    expect(await ask('/metrics?x=1')).toBe('HTTP/1.1 200 OK');
   });
 
   it('releases the port on shutdown and stops recording', async () => {

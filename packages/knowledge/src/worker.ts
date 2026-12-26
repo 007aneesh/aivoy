@@ -8,7 +8,7 @@ import { crawlSource, type CrawlDeps } from './crawl';
 import { ingestDocument, isRetryable, publicMessage, type IngestDeps } from './ingest';
 import { DEAD_QUEUE, queueLagSeconds, type JobName, type Jobs } from './queue';
 
-export { createThreadParser } from './parser';
+export { createThreadPageReader, createThreadParser } from './parser';
 export { createWorkerBoss } from './queue';
 export { createSafeFetch } from './safe-fetch';
 
@@ -97,7 +97,7 @@ export class KnowledgeWorker {
     if (!source) return 'gone';
     try {
       const report = await crawlSource(this.deps, source, signal);
-      const failed = report.failed ? `${report.failed} page(s) could not be fetched.` : null;
+      const failed = report.failed ? `${report.failed} page(s) could not be read.` : null;
       await this.setSource(sourceId, { status: 'idle', error: failed, lastSyncedAt: new Date() });
       this.deps.logger.info('crawl.completed', { sourceId, ...report });
       return 'ok';

@@ -6,7 +6,7 @@
 import { loadConfig, loadEnvFiles } from '@aivoy/config';
 import { createContainer, installShutdownHandlers } from '@aivoy/container';
 import { BlobStore, JobSender } from '@aivoy/knowledge';
-import { createSafeFetch, createThreadParser, createWorkerBoss, KnowledgeWorker } from '@aivoy/knowledge/worker';
+import { createSafeFetch, createThreadPageReader, createThreadParser, createWorkerBoss, KnowledgeWorker } from '@aivoy/knowledge/worker';
 import { createEmbedder } from '@aivoy/llm';
 import { startTelemetry } from '@aivoy/observability/telemetry';
 import { openCredential } from '@aivoy/runtime-core';
@@ -22,6 +22,7 @@ async function main() {
 
   const jobs = new JobSender(db);
   const fromSource = import.meta.url.endsWith('.ts');
+  const entry = new URL(fromSource ? '../../../packages/knowledge/src/parse-thread.dev.mjs' : './parse-thread.mjs', import.meta.url);
   const worker = new KnowledgeWorker({
     db,
     logger,
@@ -29,7 +30,8 @@ async function main() {
     concurrency: config.worker.concurrency,
     boss: createWorkerBoss(config.database, (error) => logger.error('queue.error', { error })),
     blobs: new BlobStore(config.storage),
-    parse: createThreadParser({ entry: new URL(fromSource ? '../../../packages/knowledge/src/parse-thread.dev.mjs' : './parse-thread.mjs', import.meta.url) }),
+    parse: createThreadParser({ entry }),
+    pages: createThreadPageReader({ entry }),
     fetch: createSafeFetch({ allowPrivate: config.worker.crawlAllowPrivate }),
     embedder: createEmbedder(),
     openCredential: async (organizationId, credentialId) => {

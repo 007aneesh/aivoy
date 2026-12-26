@@ -1,5 +1,4 @@
 import { schema, type Db, type KbSource } from '@aivoy/db';
-import * as cheerio from 'cheerio';
 import { and, eq } from 'drizzle-orm';
 import robotsParser from 'robots-parser';
 import { sha256 } from './blobs';
@@ -8,6 +7,7 @@ import { CrawlConfig } from './crawl-config';
 import { saveDocument, type DocumentDeps } from './documents';
 import { PermanentError } from '@aivoy/net';
 import { MIME } from './mime';
+import type { PageReader } from './parser';
 import { USER_AGENT, type FetchedPage, type SafeFetch } from './safe-fetch';
 
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
@@ -17,6 +17,8 @@ const PAGE_TYPES: string[] = [MIME.html, 'application/xhtml+xml', MIME.pdf, MIME
 
 export interface CrawlDeps extends DocumentDeps {
   fetch: SafeFetch;
+  /** Pages come from strangers, so production reads them in a thread with limits. */
+  pages: PageReader;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -25,7 +27,7 @@ export interface CrawlReport {
   changed: number;
   unchanged: number;
   removed: number;
-  /** Pages that could not be fetched. Their last good version stays. */
+  /** Pages that could not be fetched or read. Their last good version stays. */
   failed: number;
 }
 
@@ -127,14 +129,15 @@ export async function crawlSource(deps: CrawlDeps, source: KbSource, signal?: Ab
     let title = finalUrl;
     const isHtml = page.contentType === MIME.html || page.contentType === 'application/xhtml+xml';
     if (isHtml) {
-      const $ = cheerio.load(new TextDecoder().decode(page.body));
-      const directives = $('meta[name=robots i]').attr('content')?.toLowerCase() ?? '';
-      index = !directives.includes('noindex');
-      title = $('title').first().text().trim().slice(0, 300) || finalUrl;
-      if (!directives.includes('nofollow')) {
-        const base = $('base[href]').attr('href');
-        $('a[href]').each((_, a) => add(normalizeUrl($(a).attr('href')!, base ? new URL(base, finalUrl).toString() : finalUrl)));
+      const info = await deps.pages.page(page.body).catch(() => null);
+      if (!info) {
+        report.failed++;
+        return;
       }
+      index = !info.noindex;
+      title = info.title ?? finalUrl;
+      const base = info.base && URL.canParse(info.base, finalUrl) ? new URL(info.base, finalUrl).toString() : finalUrl;
+      for (const link of info.links) add(normalizeUrl(link, base));
     }
     // Links are followed from pages the patterns leave out, but those pages are not stored.
     if (!index || !allowed(finalUrl) || stored >= config.maxPages) return;
@@ -147,7 +150,7 @@ export async function crawlSource(deps: CrawlDeps, source: KbSource, signal?: Ab
   };
 
   if (isSitemap(first)) {
-    for (const url of await readSitemaps(first, get)) add(normalizeUrl(url));
+    for (const url of await readSitemaps(first, get, deps.pages)) add(normalizeUrl(url));
     if (!queue.length) throw new PermanentError(`No pages of ${new URL(origin).host} found in this sitemap.`);
   } else {
     seen.add(start);
@@ -184,18 +187,19 @@ function isSitemap(page: FetchedPage): boolean {
   return /<(urlset|sitemapindex)[\s>]/.test(new TextDecoder().decode(page.body.subarray(0, 2_000)));
 }
 
-async function readSitemaps(first: FetchedPage, get: (url: string) => Promise<FetchedPage>): Promise<string[]> {
+async function readSitemaps(first: FetchedPage, get: (url: string) => Promise<FetchedPage>, pages: PageReader): Promise<string[]> {
   const urls: string[] = [];
   const pending: string[] = [];
-  const read = (page: FetchedPage) => {
-    const $ = cheerio.load(new TextDecoder().decode(page.body), { xml: true });
-    $('urlset > url > loc').each((_, loc) => void urls.push($(loc).text().trim()));
-    $('sitemapindex > sitemap > loc').each((_, loc) => void pending.push($(loc).text().trim()));
+  const read = async (page: FetchedPage) => {
+    const found = await pages.sitemap(page.body);
+    for (const url of found.pages) urls.push(url);
+    for (const url of found.sitemaps) pending.push(url);
   };
-  read(first);
+  await read(first);
   for (let i = 0; i < pending.length && i < MAX_SITEMAPS; i++) {
     const page = await get(pending[i]!).catch(() => null);
-    if (page && page.status < 400) read(page);
+    // One unreadable part does not cost the rest of the site.
+    if (page && page.status < 400) await read(page).catch(() => {});
   }
   return urls;
 }
