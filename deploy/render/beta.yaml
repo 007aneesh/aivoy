@@ -1,0 +1,36 @@
+# Render Blueprint for the beta's chat service, on Render's free plan: the
+# runtime and the worker in one container. The beta's console runs on Vercel.
+# In Render: New > Blueprint, pick this repository and the `beta` branch, and
+# set the Blueprint path to deploy/render/beta.yaml. See DEPLOY.md, "Beta".
+projects:
+  - name: aivoy-beta
+    environments:
+      - name: beta
+        services:
+          - type: web
+            name: aivoy-beta-runtime
+            runtime: docker
+            region: virginia
+            plan: free
+            # Applies migrations, then starts the runtime and the worker.
+            dockerCommand: aivoy-entrypoint services
+            healthCheckPath: /api/live
+            autoDeployTrigger: 'off'
+            envVars:
+              # The beta database's direct connection string, without "-pooler".
+              - key: DATABASE_URL
+                sync: false
+              # A new key, the same as on the Vercel project.
+              - key: AIVOY_MASTER_KEY
+                sync: false
+              # The image build needs it for the console, which this service does not run.
+              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+                sync: false
+              - key: PORT
+                value: '3040'
+              - key: AIVOY_RUNTIME_PORT
+                value: '3040'
+              # Render's proxies append 3 addresses to X-Forwarded-For.
+              # See DEPLOY.md, "Client addresses".
+              - key: AIVOY_TRUST_PROXY
+                value: '3'
