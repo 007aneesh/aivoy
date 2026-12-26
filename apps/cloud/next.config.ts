@@ -24,6 +24,19 @@ const nextConfig: NextConfig = {
     config.ignoreWarnings = [...(config.ignoreWarnings ?? []), { module: /require-in-the-middle|@opentelemetry\/instrumentation/ }];
     return config;
   },
+  // A site that shows the console in a hidden frame could make a signed-in
+  // member click things there. /embed is the widget, which other sites load.
+  headers: async () => [
+    { source: '/:path*', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] },
+    {
+      source: '/((?!embed/).*)',
+      headers: [
+        { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      ],
+    },
+  ],
   // Docker builds set NEXT_OUTPUT=standalone. Vercel uses its own output.
   output: process.env.NEXT_OUTPUT === 'standalone' ? 'standalone' : undefined,
   outputFileTracingRoot: repoRoot,

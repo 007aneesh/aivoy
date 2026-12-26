@@ -169,6 +169,9 @@ jobs:
           curl -sf localhost:3030/api/health
           curl -sf -o /dev/null localhost:3030/embed/standalone.js
           curl -sf -o /dev/null localhost:3030/embed/loader.js
+          # Other sites can load the widget but cannot frame the console.
+          for path in / /sign-in /dashboard; do curl -s -o /dev/null -D - "localhost:3030$path" | grep -i "frame-ancestors 'none'"; done
+          if curl -s -o /dev/null -D - localhost:3030/embed/loader.js | grep -i frame-ancestors; then exit 1; fi
           # The console reaches the runtime, and answers the widget's config itself.
           curl -sf localhost:3030/embed/v1/ready | grep -q '"ready":true'
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3030/embed/v1/config)" = 401
