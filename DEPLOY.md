@@ -134,7 +134,7 @@ To measure another host, set the runtime's number to 6 and send `POST /v2/sessio
 
 A second copy of aivoy for invited testers, next to the live site and sharing nothing with it: its own Neon project, Clerk application, master key, Vercel project and Render service. All of them fit free plans. Both hosts deploy the `beta` branch.
 
-1. **Neon:** create a new project in AWS US East 1 (N. Virginia), near the runtime. Set its compute size to 0.25 CU, minimum and maximum: the free plan's 100 CU-hours then last 400 hours a month. Copy the **direct** connection string (without `-pooler`) and the pooled one.
+1. **Neon:** create a new project in AWS US East 1 (N. Virginia), near the runtime. If Vercel manages your Neon account, Neon's "New project" button is disabled: use Storage > Create Storage > Neon in Vercel instead, and do not connect the database to a project. Set its compute size to 0.25 CU, minimum and maximum: the free plan's 100 CU-hours then last 400 hours a month. Copy the **direct** connection string (without `-pooler`) and the pooled one.
 2. **Clerk:** create a new application and set its access mode to Invite-only. A development instance allows 100 users.
 3. **Master key:** run `openssl rand -base64 32` and store the result in a password manager. Vercel and Render cannot show it again, and without it every stored provider key is lost.
 4. **Render:** New > Blueprint, this repository, branch `beta`, Blueprint path `deploy/render/beta.yaml`. Enter the direct connection string, the master key and Clerk's publishable key. The first start creates the tables.
