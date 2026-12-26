@@ -1,5 +1,5 @@
 import { schema, type Database } from '@aivoy/db';
-import { credentialAad, encryptSecret } from '@aivoy/secrets';
+import { credentialAad, encryptSecret, sealWebhookSecret } from '@aivoy/secrets';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContextLoader, RuntimeError } from './context';
@@ -61,6 +61,21 @@ describe.skipIf(!TEST_DATABASE_URL)('ContextLoader', () => {
     const after = await l.chatContext(key);
     expect(after.snapshot.persona.name).toBe('Version two');
     expect(after.release.version).toBe(2);
+  });
+
+  it('opens the webhook secret only for chats that have tools, encrypted or not yet', async () => {
+    const seeded = await seedPublished(database);
+    const orgId = seeded.organization.id;
+    const l = new ContextLoader(database.db, testKeys, { cache: false });
+    const context = async (opts = {}) => l.chatContext(await l.byId(seeded.key.id, orgId), opts);
+    expect((await context()).webhookSecret).toBeNull();
+
+    const tool = { id: crypto.randomUUID(), name: 'lookup', description: 'x', inputSchema: {}, webhookUrl: 'https://h.example/x', renderAs: null };
+    await seeded.publish('With a tool', [tool]);
+    expect((await context()).webhookSecret).toBe(seeded.organization.webhookSigningSecret);
+    await database.db.update(schema.organizations).set(await sealWebhookSecret(testKeys, orgId, 'whsec_new')).where(eq(schema.organizations.id, orgId));
+    expect((await context()).webhookSecret).toBe('whsec_new');
+    expect((await context({ decrypt: false })).webhookSecret).toBeNull();
   });
 
   it('caches the decrypted credential until the credential is invalidated', async () => {

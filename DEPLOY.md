@@ -180,13 +180,13 @@ The first five should return 200. The sixth should return `{"ready":true}`: that
 
 ## Master-key rotation
 
-Each provider credential is sealed with its own data key, and the master key wraps that data key. Rotation rewraps the data keys and leaves the sealed API keys untouched.
+Each provider credential, identity signing key and webhook signing secret is sealed with its own data key, and the master key wraps that data key. Rotation rewraps the data keys and leaves the sealed values untouched.
 
 1. Generate a new key: `openssl rand -base64 32`.
 2. Set `AIVOY_MASTER_KEY` to the new key and add the old one to `AIVOY_MASTER_KEYS_PREVIOUS`. Deploy. Every process can now read both.
 3. Run `pnpm aivoy secrets rewrap` (Docker: `docker run --rm --env-file .env aivoy cli secrets rewrap`). Use `--dry-run` first to see the counts. The command is safe to run again.
-   The command also rewraps identity signing keys.
-4. `pnpm aivoy doctor` reports `credentials use the current master key` when nothing is left. Remove the old key from `AIVOY_MASTER_KEYS_PREVIOUS` and deploy again.
+   It covers provider credentials, identity signing keys and webhook signing secrets.
+4. `pnpm aivoy doctor` reports `credentials use the current master key` and `webhook secrets use the current master key` when nothing is left. Remove the old key from `AIVOY_MASTER_KEYS_PREVIOUS` and deploy again.
 
 ## Partitions and retention
 
@@ -295,6 +295,8 @@ Migration `0005_v2_organizations` converts v1 data in place when `aivoy migrate`
 - Existing tokens serve Production.
 
 v1 credentials stay readable with the same master key. Run `pnpm aivoy secrets rewrap` afterwards to convert them to envelopes. `aivoy doctor` warns until you do.
+
+**Webhook signing secrets** are encrypted from migration 0010 on. The runtime encrypts existing ones within seconds of its first start. Their values do not change, so your customers' servers need nothing. Update every runtime and the console to this release before relying on webhooks: an older one reads the encrypted value as if it were the secret and signs with it. To go back to an older v2 release, stop the runtime, run `pnpm aivoy secrets unseal-webhooks`, then start the older release.
 
 ### Releasing v2 so that you can go back
 

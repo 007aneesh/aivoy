@@ -4,7 +4,7 @@
 import { ForbiddenError, type Role } from '@aivoy/core';
 import { schema, type Database } from '@aivoy/db';
 import { activeSnapshot, openCredential } from '@aivoy/runtime-core';
-import { decryptSecret, identityKeyAad, LocalKeyProvider } from '@aivoy/secrets';
+import { decryptSecret, identityKeyAad, LocalKeyProvider, openWebhookSecret } from '@aivoy/secrets';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as svc from '@/lib/services';
@@ -34,7 +34,7 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
     database = await freshDatabase('services');
     db = database.db;
     for (const n of ['olive', 'adam', 'eddie', 'ana', 'vic', 'newbie']) await user(n);
-    const org = await svc.createOrganization(db, { name: 'Acme', ownerUserId: users.olive!, ownerLabel: 'olive@example.com' });
+    const org = await svc.createOrganization(db, keys, { name: 'Acme', ownerUserId: users.olive!, ownerLabel: 'olive@example.com' });
     orgId = org.id;
     for (const [n, role] of [['adam', 'admin'], ['eddie', 'editor'], ['ana', 'analyst'], ['vic', 'viewer']] as const) {
       await db.insert(schema.memberships).values({ organizationId: orgId, userId: users[n]!, role });
@@ -68,6 +68,40 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       await expect(svc.renameOrganization(db, as('adam', 'admin'), 'X')).rejects.toBeInstanceOf(ForbiddenError);
       await svc.renameOrganization(db, as('olive', 'owner'), 'Acme Inc');
       expect((await svc.getOrganization(db, as('olive', 'owner'))).name).toBe('Acme Inc');
+    });
+  });
+
+  describe('webhook signing secret', () => {
+    const row = async () => (await db.select().from(schema.organizations).where(eq(schema.organizations.id, orgId)))[0]!;
+
+    it('is stored encrypted from the start, and shown only to owners and admins, on the record', async () => {
+      const org = await row();
+      expect(org.webhookSigningSecret).not.toMatch(/^whsec_/);
+      expect(org.webhookKeyId).toBe(keys.currentKeyId());
+      for (const role of ['editor', 'analyst', 'viewer'] as const) await expect(svc.revealWebhookSecret(db, keys, as('eddie', role))).rejects.toBeInstanceOf(ForbiddenError);
+      expect(await auditActions()).not.toContain('webhook_secret.revealed');
+      const secret = await svc.revealWebhookSecret(db, keys, as('adam', 'admin'));
+      expect(secret).toMatch(/^whsec_[\w-]{43}$/);
+      expect(await openWebhookSecret(keys, org)).toBe(secret);
+      const [entry] = await svc.listAudit(db, as('olive', 'owner'));
+      expect(entry).toMatchObject({ action: 'webhook_secret.revealed', actorLabel: 'adam@example.com' });
+      expect(JSON.stringify(entry)).not.toContain(secret);
+    });
+
+    it('stays encrypted when rotated, and replaces the old secret', async () => {
+      const before = await svc.revealWebhookSecret(db, keys, as('olive', 'owner'));
+      await expect(svc.rotateWebhookSecret(db, keys, as('eddie', 'editor'))).rejects.toBeInstanceOf(ForbiddenError);
+      const next = await svc.rotateWebhookSecret(db, keys, as('adam', 'admin'));
+      expect(next).not.toBe(before);
+      expect(JSON.stringify(await row())).not.toContain(next);
+      expect(await svc.revealWebhookSecret(db, keys, as('olive', 'owner'))).toBe(next);
+    });
+
+    it('still reveals a secret from before encryption', async () => {
+      const saved = await row();
+      await db.update(schema.organizations).set({ webhookSigningSecret: 'whsec_old', webhookWrappedKey: null, webhookKeyProvider: null, webhookKeyId: null }).where(eq(schema.organizations.id, orgId));
+      expect(await svc.revealWebhookSecret(db, keys, as('olive', 'owner'))).toBe('whsec_old');
+      await db.update(schema.organizations).set(saved).where(eq(schema.organizations.id, orgId));
     });
   });
 
@@ -175,7 +209,7 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
     });
 
     it('refuses publishing with no credential at all', async () => {
-      const other = await svc.createOrganization(db, { name: 'Empty', ownerUserId: users.newbie!, ownerLabel: 'newbie' });
+      const other = await svc.createOrganization(db, keys, { name: 'Empty', ownerUserId: users.newbie!, ownerLabel: 'newbie' });
       await expect(svc.publish(db, { userId: users.newbie!, organizationId: other.id, role: 'owner', label: 'newbie' }, 'development')).rejects.toThrow(/Add a provider credential/);
     });
   });
@@ -260,6 +294,11 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       expect(await auditActions()).toEqual([
         'organization.created',
         'organization.renamed',
+        'webhook_secret.revealed',
+        'webhook_secret.revealed',
+        'webhook_secret.rotated',
+        'webhook_secret.revealed',
+        'webhook_secret.revealed',
         'credential.created',
         'assistant.draft_saved',
         'tool.created',

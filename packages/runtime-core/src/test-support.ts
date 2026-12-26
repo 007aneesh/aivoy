@@ -61,6 +61,7 @@ export async function seedContext(database: Database, over: { perTurnTokenCap?: 
     },
     model: { provider: 'openai', model: 'gpt-4o-mini', baseUrl: null, credentialId: 'cred', apiKey: 'sk-test' },
     tools: over.tools ?? [weatherTool],
+    webhookSecret: organization!.webhookSigningSecret,
   };
 }
 
@@ -130,11 +131,11 @@ export async function seedPublished(
     .values({ organizationId: orgId, provider: 'openai', label: 'test', encryptedKey: sealed.ciphertext, wrappedKey: sealed.wrappedKey, keyProvider: sealed.keyProvider, keyId: sealed.keyId, model: 'gpt-4o-mini' })
     .returning();
   const [assistant] = await db.insert(schema.assistants).values({ organizationId: orgId }).returning();
-  const snapshot = (name: string) => ({
+  const snapshot = (name: string, tools: unknown[] = []) => ({
     schemaVersion: 1,
     persona: { name, avatarUrl: null, greeting: null, suggestedPrompts: [], instructions: null },
     model: { credentialId: credential!.id, provider: 'openai', model: 'gpt-4o-mini', baseUrl: null },
-    tools: [],
+    tools,
     ui: { theme: {}, enabledClientTools: [] },
   });
   const [v1] = await db.insert(schema.assistantVersions).values({ organizationId: orgId, assistantId: assistant!.id, version: 1, schemaVersion: 1, snapshot: snapshot('Version one') }).returning();
@@ -144,8 +145,8 @@ export async function seedPublished(
     .values({ organizationId: orgId, environmentId: environment!.id, publicToken: `pk_test_${randomBytes(8).toString('hex')}`, allowedOrigins: over.allowedOrigins ?? ['https://shop.example'], ...over.key })
     .returning();
   /** Publishes a new version and points the environment at it, as the console does. */
-  async function publish(name: string) {
-    const [v] = await db.insert(schema.assistantVersions).values({ organizationId: orgId, assistantId: assistant!.id, version: 2, schemaVersion: 1, snapshot: snapshot(name) }).returning();
+  async function publish(name: string, tools: unknown[] = []) {
+    const [v] = await db.insert(schema.assistantVersions).values({ organizationId: orgId, assistantId: assistant!.id, version: 2, schemaVersion: 1, snapshot: snapshot(name, tools) }).returning();
     await db.update(schema.environments).set({ activeVersionId: v!.id }).where(eq(schema.environments.id, environment!.id));
     return v!;
   }

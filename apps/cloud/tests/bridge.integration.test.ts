@@ -3,11 +3,14 @@
  * Needs TEST_DATABASE_URL; skipped when unset.
  */
 import { schema, type Database } from '@aivoy/db';
+import { LocalKeyProvider } from '@aivoy/secrets';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bridgeLegacyClerkOrg, ensurePersonalOrganization, roleFromClerk } from '@/lib/auth/bridge';
 import * as svc from '@/lib/services';
 import { freshDatabase, TEST_DATABASE_URL } from './helpers/testDb';
+
+const keys = new LocalKeyProvider({ masterKey: Buffer.alloc(32, 9).toString('base64') });
 
 describe('roleFromClerk', () => {
   it('maps org:admin to admin and everything else to editor', () => {
@@ -74,7 +77,7 @@ describe.skipIf(!TEST_DATABASE_URL)('legacy Clerk bridge', () => {
 
   it('creates exactly one personal organization under concurrent first requests', async () => {
     const user = await svc.upsertUser(db, { provider: 'dev', subject: 'newcomer', email: 'new@example.com', name: 'Nia' });
-    await Promise.all([1, 2, 3].map(() => ensurePersonalOrganization(db, { id: user.id, label: 'new@example.com', name: 'Nia' })));
+    await Promise.all([1, 2, 3].map(() => ensurePersonalOrganization(db, keys, { id: user.id, label: 'new@example.com', name: 'Nia' })));
     const orgs = await svc.listOrganizationsForUser(db, user.id);
     expect(orgs).toEqual([expect.objectContaining({ name: "Nia's workspace", role: 'owner' })]);
   });

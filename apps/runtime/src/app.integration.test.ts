@@ -13,7 +13,7 @@ import { ClientAddressSigner } from '@aivoy/net/client-address';
 import { createLogger } from '@aivoy/observability';
 import { parseSse, type RunEvent } from '@aivoy/protocol';
 import { ContextLoader, IdentityVerifier, LimitPolicy, MemoryBus, MemoryRateLimiter, RunManager, SessionStore, type LimitDefaults } from '@aivoy/runtime-core';
-import { credentialAad, encryptSecret, generateIdentityKey, LocalKeyProvider } from '@aivoy/secrets';
+import { credentialAad, encryptSecret, generateIdentityKey, LocalKeyProvider, sealWebhookSecret } from '@aivoy/secrets';
 import { signIdentityToken } from '@aivoy/server';
 import { SignJWT } from 'jose';
 import { eq } from 'drizzle-orm';
@@ -101,7 +101,8 @@ describe.skipIf(!url)('runtime HTTP', () => {
 
     const { db } = database;
     signingSecret = randomBytes(16).toString('hex');
-    const [org] = await db.insert(schema.organizations).values({ name: 'Shop', webhookSigningSecret: signingSecret }).returning();
+    const shopId = crypto.randomUUID();
+    const [org] = await db.insert(schema.organizations).values({ id: shopId, name: 'Shop', ...(await sealWebhookSecret(keys, shopId, signingSecret)) }).returning();
     const [dev] = await db.insert(schema.environments).values({ organizationId: org!.id, slug: 'development', name: 'Development' }).returning();
     const [prod] = await db.insert(schema.environments).values({ organizationId: org!.id, slug: 'production', name: 'Production' }).returning();
     const sealed = await encryptSecret(keys, 'sk-live-secret', credentialAad(org!.id));

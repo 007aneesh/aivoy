@@ -1,7 +1,8 @@
-import type { Database } from '@aivoy/db';
+import { schema, type Database } from '@aivoy/db';
 import type { Logger } from '@aivoy/observability';
 import { lazyMeter } from '@aivoy/observability/metrics';
-import { sql } from 'drizzle-orm';
+import { rewrapAll, sealedWebhookSecret, webhookSecretAad, webhookSecretColumns, type KeyProvider } from '@aivoy/secrets';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
 const runs = lazyMeter('aivoy.runtime').createCounter('aivoy.maintenance.runs', { description: 'Maintenance passes, by outcome' });
 
@@ -24,6 +25,8 @@ export interface MaintenanceReport {
   v1RunsDeleted: number;
   sessionsDeleted: number;
   bucketsDeleted: number;
+  /** Webhook signing secrets that were still readable in the database. */
+  webhookSecretsEncrypted: number;
   /** Rows that fell outside every monthly partition. Should stay 0. */
   defaultPartitionRows: number;
 }
@@ -32,13 +35,14 @@ export interface MaintenanceReport {
  * Partitions and retention for the runtime tables (migration 0007,
  * docs/architecture/m3-plan.md): keeps monthly partitions created ahead,
  * drops whole months past retention, and deletes expired conversations, v1
- * runs, sessions and idle rate-limit buckets in batches.
+ * runs, sessions and idle rate-limit buckets in batches. Also encrypts webhook
+ * signing secrets stored before migration 0010.
  */
 export class Maintenance {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running: Promise<unknown> | null = null;
 
-  constructor(private readonly opts: { database: Database; logger: Logger; retention: RetentionConfig; now?: () => number }) {}
+  constructor(private readonly opts: { database: Database; logger: Logger; keys: KeyProvider; retention: RetentionConfig; now?: () => number }) {}
 
   /** Null when another instance holds the partition lock; retention deletes then wait for the next pass. */
   async runOnce(): Promise<MaintenanceReport | null> {
@@ -99,8 +103,31 @@ export class Maintenance {
       v1RunsDeleted,
       sessionsDeleted,
       bucketsDeleted,
+      webhookSecretsEncrypted: await this.encryptWebhookSecrets(),
       defaultPartitionRows: partitions.defaultRows,
     };
+  }
+
+  /** They keep working while readable, so a failure fails the pass (and its alert) but no chat. */
+  private async encryptWebhookSecrets(): Promise<number> {
+    const { db } = this.opts.database;
+    const org = schema.organizations;
+    const rows = await db.select().from(org).where(isNull(org.webhookWrappedKey)).limit(BATCH);
+    const report = await rewrapAll(
+      this.opts.keys,
+      rows.map((r) => ({ id: r.id, organizationId: r.id, aad: webhookSecretAad(r.id), plaintext: true, sealed: sealedWebhookSecret(r) })),
+      async (row, next) => {
+        // Written only if nobody rotated the secret since it was read.
+        const updated = await db
+          .update(org)
+          .set(webhookSecretColumns(next))
+          .where(and(eq(org.id, row.id), isNull(org.webhookWrappedKey), eq(org.webhookSigningSecret, row.sealed.ciphertext)))
+          .returning({ id: org.id });
+        return updated.length > 0;
+      },
+    );
+    if (report.failed.length) throw new Error(`Could not encrypt ${report.failed.length} webhook secret(s): ${report.failed[0]!.error}`);
+    return report.encrypted;
   }
 
   /** One pass now, then every `intervalMs`. Failures are logged and counted, never thrown. */

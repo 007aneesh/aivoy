@@ -3,7 +3,7 @@ import { ReadOnly, ReleaseBanner } from '@/components/ReleaseBanner';
 import { Empty, PageHeader, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
-import { getOrganization, listTools, releaseStatus } from '@/lib/services';
+import { listTools, releaseStatus } from '@/lib/services';
 import { ToolForm } from './ToolForm';
 import { ToolRow, type ToolViewModel } from './ToolRow';
 import { WebhookSecretPanel } from './WebhookSecretPanel';
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 export default async function ToolsPage() {
   const { actor } = await requireSession();
   const { db } = getContainer();
-  const [org, rows, status] = await Promise.all([getOrganization(db, actor), listTools(db, actor.organizationId), releaseStatus(db, actor)]);
+  const [rows, status] = await Promise.all([listTools(db, actor.organizationId), releaseStatus(db, actor)]);
   const canEdit = authorize(actor.role, 'assistant.edit');
   const canRotate = authorize(actor.role, 'webhook_secret.rotate');
 
@@ -41,7 +41,7 @@ export default async function ToolsPage() {
         description="One secret for every tool below. Adding a new tool requires zero new env vars on your server."
       >
         {canRotate ? (
-          <WebhookSecretPanel initial={org.webhookSigningSecret} />
+          <WebhookSecretPanel />
         ) : (
           <p className="muted text-sm" style={{ padding: 16, margin: 0 }}>Only owners and admins can see or rotate the signing secret.</p>
         )}

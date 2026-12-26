@@ -1,9 +1,10 @@
 import { schema, type Database } from '@aivoy/db';
-import { sql } from 'drizzle-orm';
+import { openWebhookSecret, type KeyProvider } from '@aivoy/secrets';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Maintenance } from './maintenance';
 import { RunStore } from './store';
-import { freshDatabase, seedPublished, silentLogger, TEST_DATABASE_URL } from './test-support';
+import { freshDatabase, seedPublished, silentLogger, TEST_DATABASE_URL, testKeys } from './test-support';
 
 describe.skipIf(!TEST_DATABASE_URL)('Maintenance', () => {
   let database: Database;
@@ -42,7 +43,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Maintenance', () => {
     await database.db.insert(schema.rateLimitBuckets).values({ key: 'ip:old', tokens: 1, updatedAt: new Date(Date.now() - 2 * 3600 * 1000) });
     await database.db.insert(schema.rateLimitBuckets).values({ key: 'ip:live', tokens: 1 });
 
-    const m = new Maintenance({ database, logger: silentLogger, retention: { conversationDays: 90, runStepsDays: 30 } });
+    const m = new Maintenance({ database, logger: silentLogger, keys: testKeys, retention: { conversationDays: 90, runStepsDays: 30 } });
     const report = await m.runOnce();
     expect(report).toMatchObject({ conversationsDeleted: 1, v1RunsDeleted: 1, sessionsDeleted: 1, bucketsDeleted: 1, defaultPartitionRows: 0 });
     expect(report!.partitionsDropped).toEqual(expect.arrayContaining(['messages_p2024_01', 'run_steps_p2024_01']));
@@ -64,8 +65,45 @@ describe.skipIf(!TEST_DATABASE_URL)('Maintenance', () => {
     expect(await m.runOnce()).toMatchObject({ partitionsCreated: 0, partitionsDropped: [], conversationsDeleted: 0 });
   });
 
+  it('encrypts readable webhook secrets, and never overwrites one that is rotated meanwhile', async () => {
+    const orgs = schema.organizations;
+    const [a, b] = await database.db.insert(orgs).values([{ name: 'A', webhookSigningSecret: 'whsec_a' }, { name: 'B', webhookSigningSecret: 'whsec_b' }]).returning();
+    const read = async (id: string) => (await database.db.select().from(orgs).where(eq(orgs.id, id)))[0]!;
+    // The console rotates B's secret after the pass has read it.
+    let rotated = false;
+    const keys: KeyProvider = {
+      name: testKeys.name,
+      currentKeyId: () => testKeys.currentKeyId(),
+      unwrap: (w, id) => testKeys.unwrap(w, id),
+      wrap: async (k) => {
+        if (!rotated) await database.db.update(orgs).set({ webhookSigningSecret: 'whsec_b2' }).where(eq(orgs.id, b!.id));
+        rotated = true;
+        return testKeys.wrap(k);
+      },
+    };
+    const m = new Maintenance({ database, logger: silentLogger, keys, retention: { conversationDays: 90, runStepsDays: 30 } });
+    await m.runOnce();
+    const sealedA = await read(a!.id);
+    expect(JSON.stringify(sealedA)).not.toContain('whsec_a');
+    expect(await openWebhookSecret(testKeys, sealedA)).toBe('whsec_a');
+    expect((await read(b!.id)).webhookSigningSecret).toBe('whsec_b2');
+
+    expect(await m.runOnce()).toMatchObject({ webhookSecretsEncrypted: 1 });
+    expect(await openWebhookSecret(testKeys, await read(b!.id))).toBe('whsec_b2');
+    expect(await m.runOnce()).toMatchObject({ webhookSecretsEncrypted: 0 });
+  });
+
+  it('fails the pass when a secret cannot be encrypted, and leaves it usable', async () => {
+    const [org] = await database.db.insert(schema.organizations).values({ name: 'C', webhookSigningSecret: 'whsec_c' }).returning();
+    const broken: KeyProvider = { name: 'kms', currentKeyId: () => 'k', wrap: async () => Promise.reject(new Error('KMS is down')), unwrap: async () => Buffer.alloc(32) };
+    const m = new Maintenance({ database, logger: silentLogger, keys: broken, retention: { conversationDays: 90, runStepsDays: 30 } });
+    await expect(m.runOnce()).rejects.toThrow(/1 webhook secret.*KMS is down/);
+    const [row] = await database.db.select().from(schema.organizations).where(eq(schema.organizations.id, org!.id));
+    expect(await openWebhookSecret(testKeys, row!)).toBe('whsec_c');
+  });
+
   it('lets only one instance manage partitions at a time', async () => {
-    const m = new Maintenance({ database, logger: silentLogger, retention: { conversationDays: 90, runStepsDays: 30 } });
+    const m = new Maintenance({ database, logger: silentLogger, keys: testKeys, retention: { conversationDays: 90, runStepsDays: 30 } });
     const holder = database.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(7314002)`);
       expect(await m.runOnce()).toBeNull();

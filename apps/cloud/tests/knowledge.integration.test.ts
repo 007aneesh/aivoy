@@ -39,7 +39,7 @@ describe.skipIf(!TEST_DATABASE_URL)('knowledge services', () => {
     deps = { db, blobs: new BlobStore({}), jobs: new JobSender(db) };
     for (const org of ['acme', 'rival']) {
       const user = await svc.upsertUser(db, { provider: 'dev', subject: org, email: `${org}@example.com`, name: org });
-      const created = await svc.createOrganization(db, { name: org, ownerUserId: user.id, ownerLabel: org });
+      const created = await svc.createOrganization(db, keys, { name: org, ownerUserId: user.id, ownerLabel: org });
       actors[org] = { userId: user.id, organizationId: created.id, role: 'owner', label: org };
       credentials[org] = await svc.createCredential(db, keys, actors[org]!, { provider: 'openai', label: 'Main', apiKey: 'sk-test-0001', model: 'm', baseUrl: null });
     }

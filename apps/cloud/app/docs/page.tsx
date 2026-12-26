@@ -556,7 +556,7 @@ if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.
                 ['Render as', <code key="r" className="code">productCards</code>],
               ]}
             />
-            <p>aivoy generates a <b>webhook signing secret</b> when you save — copy it into your backend's env as <code className="code">AIVOY_WEBHOOK_SECRET</code>. It's shown once.</p>
+            <p>Your organization has one <b>webhook signing secret</b> for all its tools. An owner or admin copies it from the Tools page into your backend's env as <code className="code">AIVOY_WEBHOOK_SECRET</code>.</p>
 
             <H3>Express (Node.js)</H3>
             <CodeBlock>{`import express from 'express';

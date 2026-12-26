@@ -33,7 +33,7 @@ export const requireSession = cache(async (): Promise<Session> => {
   const identity = await provider.currentIdentity();
   if (!identity) redirect('/sign-in');
 
-  const { db } = getContainer();
+  const { db, keys } = getContainer();
   // Write the user row only when it is new or stale, not on every request.
   const [known] = await db
     .select()
@@ -52,7 +52,7 @@ export const requireSession = cache(async (): Promise<Session> => {
   const bridgedOrgId = await bridgeLegacyClerkOrg(db, { id: user.id, label }, identity);
   let organizations = await listOrganizationsForUser(db, user.id);
   if (organizations.length === 0) {
-    await ensurePersonalOrganization(db, { id: user.id, label, name: user.name });
+    await ensurePersonalOrganization(db, keys, { id: user.id, label, name: user.name });
     organizations = await listOrganizationsForUser(db, user.id);
   }
 

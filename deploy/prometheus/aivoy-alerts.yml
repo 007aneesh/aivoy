@@ -95,7 +95,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Partition maintenance on {{ $labels.instance }} failed repeatedly in 30 minutes"
-          description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created and expired ones are not dropped."
+          description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created, expired ones are not dropped, and readable webhook secrets are not encrypted."
 
       - alert: AivoyMaintenanceNotRunning
         # Every instance counts a pass, `skipped` when another holds the lock, so silence means none runs it.

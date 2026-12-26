@@ -3,23 +3,30 @@
 import { useState, useTransition } from 'react';
 import { Button, Code, CopyButton } from '@/components/ui';
 import { unwrap } from '@/lib/action-result';
-import { rotateWebhookSigningSecret } from '@/lib/console-actions';
+import { revealWebhookSigningSecret, rotateWebhookSigningSecret } from '@/lib/console-actions';
 
 /**
  * Organization-level webhook signing secret. Used to sign every webhook aivoy
  * posts to this organization's tools. One env var on the consumer side (AIVOY_WEBHOOK_SECRET);
  * adding a new tool requires zero new env vars.
  *
- * Server passes the current value in. Rotating it returns the new value via
- * the server action; we display it transiently so the user can copy.
+ * The page does not contain the secret. Reveal fetches it (and is audited),
+ * Rotate returns the new one, and Hide forgets it again.
  */
-export function WebhookSecretPanel({ initial }: { initial: string }) {
-  const [secret, setSecret] = useState(initial);
-  const [revealed, setRevealed] = useState(false);
+export function WebhookSecretPanel() {
+  const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const masked = secret.slice(0, 8) + '…' + secret.slice(-4);
+  const load = (action: typeof revealWebhookSigningSecret, failure: string) =>
+    startTransition(async () => {
+      setError(null);
+      try {
+        setSecret(unwrap(await action()).secret);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : failure);
+      }
+    });
 
   const rotate = () => {
     if (
@@ -30,16 +37,7 @@ export function WebhookSecretPanel({ initial }: { initial: string }) {
     ) {
       return;
     }
-    startTransition(async () => {
-      setError(null);
-      try {
-        const res = unwrap(await rotateWebhookSigningSecret());
-        setSecret(res.secret);
-        setRevealed(true);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Rotation failed');
-      }
-    });
+    load(rotateWebhookSigningSecret, 'Rotation failed');
   };
 
   return (
@@ -50,13 +48,13 @@ export function WebhookSecretPanel({ initial }: { initial: string }) {
       </p>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Code>{revealed ? secret : masked}</Code>
-        <Button variant="secondary" onClick={() => setRevealed((v) => !v)}>
-          {revealed ? 'Hide' : 'Reveal'}
+        <Code>{secret ?? 'whsec_••••••••••••'}</Code>
+        <Button variant="secondary" onClick={() => (secret ? setSecret(null) : load(revealWebhookSigningSecret, 'Could not load the secret'))} disabled={pending}>
+          {secret ? 'Hide' : 'Reveal'}
         </Button>
-        {revealed && <CopyButton text={secret} />}
+        {secret && <CopyButton text={secret} />}
         <Button variant="ghost" onClick={rotate} disabled={pending}>
-          {pending ? 'Rotating…' : 'Rotate'}
+          Rotate
         </Button>
       </div>
 

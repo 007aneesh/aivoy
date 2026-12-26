@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { runAction, type ActionResult } from '@/lib/actions';
 import { ACTIVE_ORG_COOKIE, requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
+import { invalidate } from '@/lib/invalidate';
 import * as svc from '@/lib/services';
 
 async function setActiveOrg(id: string) {
@@ -34,7 +35,8 @@ export async function createOrganizationAction(fd: FormData): Promise<ActionResu
   return runAction('organization.create', async () => {
     const { user, actor } = await requireSession();
     const name = z.string().trim().min(1).max(80).parse(fd.get('name'));
-    const org = await svc.createOrganization(getContainer().db, { name, ownerUserId: user.id, ownerLabel: actor.label });
+    const { db, keys } = getContainer();
+    const org = await svc.createOrganization(db, keys, { name, ownerUserId: user.id, ownerLabel: actor.label });
     await setActiveOrg(org.id);
     revalidatePath('/dashboard', 'layout');
     return { id: org.id };
@@ -53,9 +55,19 @@ export async function renameOrganizationAction(fd: FormData): Promise<ActionResu
 export async function rotateWebhookSigningSecret(): Promise<ActionResult<{ secret: string }>> {
   return runAction('webhook_secret.rotate', async () => {
     const { actor } = await requireSession();
-    const secret = await svc.rotateWebhookSecret(getContainer().db, actor);
+    const { db, keys } = getContainer();
+    const secret = await svc.rotateWebhookSecret(db, keys, actor);
+    await invalidate({ type: 'org', id: actor.organizationId });
     revalidatePath('/dashboard/tools');
     return { secret };
+  });
+}
+
+export async function revealWebhookSigningSecret(): Promise<ActionResult<{ secret: string }>> {
+  return runAction('webhook_secret.reveal', async () => {
+    const { actor } = await requireSession();
+    const { db, keys } = getContainer();
+    return { secret: await svc.revealWebhookSecret(db, keys, actor) };
   });
 }
 

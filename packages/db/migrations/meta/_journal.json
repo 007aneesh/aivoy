@@ -71,6 +71,13 @@
       "when": 1798178401028,
       "tag": "0009_v2_assistant_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798310216791,
+      "tag": "0010_v2_webhook_secret_encryption",
+      "breakpoints": true
     }
   ]
 }

@@ -37,12 +37,16 @@ export interface StoredSecret {
   sealed: SealedSecret;
   /** Associated data the secret is bound to. Default: the provider credential AAD for `organizationId`. */
   aad?: string;
+  /** `sealed.ciphertext` is the readable secret itself: encrypt it. */
+  plaintext?: boolean;
 }
 
 export interface RewrapReport {
   scanned: number;
   rewrapped: number;
   legacyConverted: number;
+  /** Readable secrets that are now encrypted. */
+  encrypted: number;
   /** Rows changed by someone else between read and write; left as they are. */
   skipped: number;
   failed: { id: string; organizationId: string; error: string }[];
@@ -59,17 +63,19 @@ export async function rewrapAll(
   save: (row: StoredSecret, next: SealedSecret) => Promise<boolean>,
   opts: { dryRun?: boolean } = {},
 ): Promise<RewrapReport> {
-  const report: RewrapReport = { scanned: rows.length, rewrapped: 0, legacyConverted: 0, skipped: 0, failed: [] };
+  const report: RewrapReport = { scanned: rows.length, rewrapped: 0, legacyConverted: 0, encrypted: 0, skipped: 0, failed: [] };
   for (const row of rows) {
     if (!needsRewrap(keys, row.sealed)) continue;
     try {
-      const next = await rewrapSecret(keys, row.sealed, row.aad ?? credentialAad(row.organizationId));
+      const aad = row.aad ?? credentialAad(row.organizationId);
+      const next = row.plaintext ? await encryptSecret(keys, row.sealed.ciphertext, aad) : await rewrapSecret(keys, row.sealed, aad);
       if (!next) continue;
       if (!opts.dryRun && !(await save(row, next))) {
         report.skipped++;
         continue;
       }
-      if (row.sealed.wrappedKey === null) report.legacyConverted++;
+      if (row.plaintext) report.encrypted++;
+      else if (row.sealed.wrappedKey === null) report.legacyConverted++;
       else report.rewrapped++;
     } catch (e) {
       report.failed.push({ id: row.id, organizationId: row.organizationId, error: e instanceof Error ? e.message : String(e) });

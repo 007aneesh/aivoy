@@ -183,7 +183,7 @@ tests:
           - exp_labels: { severity: warning, instance: rt-1, outcome: failed }
             exp_annotations:
               summary: "Partition maintenance on rt-1 failed repeatedly in 30 minutes"
-              description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created and expired ones are not dropped."
+              description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created, expired ones are not dropped, and readable webhook secrets are not encrypted."
 
   - name: maintenance not running fires while runtimes are up, and counts skipped passes as alive
     interval: 1m
@@ -536,7 +536,7 @@ tests:
           - exp_labels: { severity: warning, instance: rt-1, outcome: failed }
             exp_annotations:
               summary: "Partition maintenance on rt-1 failed repeatedly in 30 minutes"
-              description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created and expired ones are not dropped."
+              description: "See maintenance.failed in the runtime logs. Until it recovers, new partitions are not created, expired ones are not dropped, and readable webhook secrets are not encrypted."
 
   - name: without the zero two failed maintenance passes would go unnoticed
     interval: 1m

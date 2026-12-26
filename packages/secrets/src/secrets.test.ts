@@ -1,6 +1,6 @@
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { LocalKeyProvider, SecretsError, credentialAad, decryptSecret, generateIdentityKey, identityKeyAad, encryptSecret, needsRewrap, rewrapAll, rewrapSecret, rewrapStatus, type SealedSecret } from './index';
+import { LocalKeyProvider, SecretsError, credentialAad, decryptSecret, generateIdentityKey, identityKeyAad, encryptSecret, needsRewrap, rewrapAll, rewrapSecret, rewrapStatus, openWebhookSecret, sealWebhookSecret, sealedWebhookSecret, webhookSecretAad, type SealedSecret } from './index';
 
 const keyA = Buffer.alloc(32, 1).toString('base64');
 const keyB = Buffer.alloc(32, 2).toString('base64');
@@ -165,5 +165,33 @@ describe('identity signing keys', () => {
     // Copied to another kid or organization, the row does not decrypt.
     await expect(decryptSecret(p, a.sealed, identityKeyAad('org-1', b.kid))).rejects.toThrow();
     await expect(decryptSecret(p, a.sealed, identityKeyAad('org-2', a.kid))).rejects.toThrow();
+  });
+});
+
+describe('webhook signing secrets', () => {
+  const plain = { id: 'org_1', webhookSigningSecret: 'whsec_plain', webhookWrappedKey: null, webhookKeyProvider: null, webhookKeyId: null };
+
+  it('seals to the organization and reads rows from before encryption', async () => {
+    const p = new LocalKeyProvider({ masterKey: keyA });
+    const row = { id: 'org_1', ...(await sealWebhookSecret(p, 'org_1', 'whsec_plain')) };
+    expect(JSON.stringify(row)).not.toContain('whsec_plain');
+    expect(await openWebhookSecret(p, row)).toBe('whsec_plain');
+    await expect(openWebhookSecret(p, { ...row, id: 'org_2' })).rejects.toBeInstanceOf(SecretsError);
+    expect(await openWebhookSecret(p, plain)).toBe('whsec_plain');
+  });
+
+  it('rewrapAll encrypts readable rows, counts them, and moves the others to the current key', async () => {
+    const old = new LocalKeyProvider({ masterKey: keyA });
+    const now = new LocalKeyProvider({ masterKey: keyB, previousMasterKeys: [keyA] });
+    const sealed = { id: 'org_2', ...(await sealWebhookSecret(old, 'org_2', 'whsec_two')) };
+    const saved = new Map<string, SealedSecret>();
+    const row = (r: typeof plain | typeof sealed) => ({ id: r.id, organizationId: r.id, aad: webhookSecretAad(r.id), plaintext: r.webhookWrappedKey === null, sealed: sealedWebhookSecret(r) });
+    const save = async (r: { id: string }, next: SealedSecret) => !!saved.set(r.id, next);
+    expect(await rewrapAll(now, [row(plain), row(sealed)], save, { dryRun: true })).toMatchObject({ encrypted: 1, rewrapped: 1 });
+    expect(saved.size).toBe(0);
+    expect(await rewrapAll(now, [row(plain), row(sealed)], save)).toMatchObject({ scanned: 2, encrypted: 1, rewrapped: 1, legacyConverted: 0, failed: [] });
+    const onlyNew = new LocalKeyProvider({ masterKey: keyB });
+    expect(await decryptSecret(onlyNew, saved.get('org_1')!, webhookSecretAad('org_1'))).toBe('whsec_plain');
+    expect(await decryptSecret(onlyNew, saved.get('org_2')!, webhookSecretAad('org_2'))).toBe('whsec_two');
   });
 });

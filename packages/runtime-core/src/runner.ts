@@ -482,11 +482,12 @@ export class RunManager {
   }
 
   private async callWebhook(log: Logger, ctx: ChatContext, tool: ServerTool, args: Record<string, unknown>, signal: AbortSignal, runId: string): Promise<ToolOutcome> {
+    if (ctx.webhookSecret === null) throw new Error('The chat context was loaded without its webhook secret');
     const out = await invokeWebhook(
       tool,
       args,
       // Webhook payload field names are a public contract; the values are v2 ids.
-      { tenantId: ctx.organization.id, tokenId: ctx.key.id, signingSecret: ctx.organization.webhookSigningSecret, requestId: runId, user: ctx.user ?? null },
+      { tenantId: ctx.organization.id, tokenId: ctx.key.id, signingSecret: ctx.webhookSecret, requestId: runId, user: ctx.user ?? null },
       signal,
       this.egress,
     );

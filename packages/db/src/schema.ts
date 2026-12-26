@@ -33,9 +33,15 @@ export const organizations = pgTable(
     plan: text('plan').notNull().default('free'),
     /**
      * One HMAC secret per organization, used to sign every webhook aivoy
-     * posts to the organization's tools.
+     * posts to the organization's tools. An envelope ciphertext when
+     * `webhookWrappedKey` is set, and the readable secret when it is null
+     * (rows from before migration 0010, until maintenance encrypts them).
+     * Read it with `openWebhookSecret` from `@aivoy/secrets`.
      */
     webhookSigningSecret: text('webhook_signing_secret').notNull(),
+    webhookWrappedKey: text('webhook_wrapped_key'),
+    webhookKeyProvider: text('webhook_key_provider'),
+    webhookKeyId: text('webhook_key_id'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

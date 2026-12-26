@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Role } from '@aivoy/core';
 import type { Db } from '@aivoy/db';
 import { schema } from '@aivoy/db';
 import type { Identity } from '@aivoy/core';
+import { openWebhookSecret, sealWebhookSecret, type KeyProvider } from '@aivoy/secrets';
 import { recordAudit } from './audit';
 import { can, ServiceError, type DbOrTx, type ServiceActor } from './types';
 
@@ -49,15 +50,19 @@ export async function upsertUser(db: DbOrTx, identity: Identity): Promise<typeof
  */
 export async function createOrganization(
   db: DbOrTx,
+  keys: KeyProvider,
   input: { name: string; ownerUserId: string; ownerLabel: string; legacyClerkOrgId?: string | null },
 ): Promise<typeof schema.organizations.$inferSelect> {
   const name = input.name.trim();
   if (!name || name.length > 80) throw new ServiceError('Organization name must be 1 to 80 characters.');
+  // The secret is sealed to the organization's id, so the id is chosen here.
+  const id = randomUUID();
+  const secret = await sealWebhookSecret(keys, id, generateWebhookSecret());
   // Inside a caller's transaction this becomes a savepoint.
   return (db as Db).transaction(async (tx) => {
     const [org] = await tx
       .insert(schema.organizations)
-      .values({ name, legacyClerkOrgId: input.legacyClerkOrgId ?? null, webhookSigningSecret: generateWebhookSecret() })
+      .values({ id, name, legacyClerkOrgId: input.legacyClerkOrgId ?? null, ...secret })
       .returning();
     await tx.insert(schema.environments).values(ENVIRONMENTS.map((e) => ({ organizationId: org!.id, ...e })));
     await tx.insert(schema.assistants).values({ organizationId: org!.id, name: 'Ask Aivoy', updatedBy: input.ownerUserId });
@@ -123,13 +128,22 @@ export async function renameOrganization(db: Db, actor: ServiceActor, name: stri
 }
 
 /** Replaces the webhook signing secret and returns the new value once. */
-export async function rotateWebhookSecret(db: Db, actor: ServiceActor): Promise<string> {
+export async function rotateWebhookSecret(db: Db, keys: KeyProvider, actor: ServiceActor): Promise<string> {
   can(actor, 'webhook_secret.rotate');
   const secret = generateWebhookSecret();
+  const sealed = await sealWebhookSecret(keys, actor.organizationId, secret);
   await db.transaction(async (tx) => {
-    await tx.update(schema.organizations).set({ webhookSigningSecret: secret }).where(eq(schema.organizations.id, actor.organizationId));
+    await tx.update(schema.organizations).set(sealed).where(eq(schema.organizations.id, actor.organizationId));
     await recordAudit(tx, actor, { action: 'webhook_secret.rotated', targetType: 'organization', targetId: actor.organizationId });
   });
+  return secret;
+}
+
+/** The current webhook signing secret, for whoever may rotate it. Every look is in the audit log. */
+export async function revealWebhookSecret(db: Db, keys: KeyProvider, actor: ServiceActor): Promise<string> {
+  can(actor, 'webhook_secret.rotate');
+  const secret = await openWebhookSecret(keys, await getOrganization(db, actor));
+  await recordAudit(db, actor, { action: 'webhook_secret.revealed', targetType: 'organization', targetId: actor.organizationId });
   return secret;
 }
 

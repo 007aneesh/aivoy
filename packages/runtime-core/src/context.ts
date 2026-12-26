@@ -3,7 +3,7 @@ import { parseSnapshot, type AssistantSnapshot } from '@aivoy/core';
 import { schema, type Db, type Environment, type Organization, type OrganizationLimits, type PublishableKey } from '@aivoy/db';
 import type { ModelRef, ToolSpec } from '@aivoy/llm';
 import type { ErrorCode, PublicConfig } from '@aivoy/protocol';
-import { credentialAad, decryptSecret, type KeyProvider } from '@aivoy/secrets';
+import { credentialAad, decryptSecret, openWebhookSecret, type KeyProvider } from '@aivoy/secrets';
 import { and, eq, isNull, type SQL } from 'drizzle-orm';
 import { TtlCache } from './cache';
 
@@ -58,6 +58,8 @@ export interface ChatContext extends KeyContext {
   /** The model the published version uses. `apiKey` is empty when loaded with `decrypt: false`. */
   model: ModelRef;
   tools: ServerTool[];
+  /** Signs tool webhooks. Null when there are no tools, or when loaded with `decrypt: false`. */
+  webhookSecret: string | null;
 }
 
 /** What the widget may know about a published assistant. Holds no instructions, tools or credentials. */
@@ -256,8 +258,16 @@ export class ContextLoader {
       apiKey = opened;
     }
 
+    const { organization } = key;
+    const webhookSecret =
+      opts.decrypt === false || snapshot.tools.length === 0
+        ? null
+        : // Keyed by the stored value, so a rotated secret is never served from the cache.
+          await this.load(this.credentials, `webhook:${organization.id}:${organization.webhookSigningSecret}`, () => openWebhookSecret(this.keys, organization));
+
     return {
       ...key,
+      webhookSecret,
       release: { versionId: release.versionId, version: release.version },
       snapshot,
       // Provider, model and base URL come from the snapshot, so a version keeps the settings it was published with.

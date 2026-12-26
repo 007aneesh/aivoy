@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '@aivoy/db';
-import { credentialAad, decryptSecret, generateIdentityKey, identityKeyAad, LocalKeyProvider } from '@aivoy/secrets';
+import { credentialAad, decryptSecret, generateIdentityKey, identityKeyAad, LocalKeyProvider, openWebhookSecret, sealWebhookSecret } from '@aivoy/secrets';
 import { runChecks } from './commands/doctor';
 import { secrets } from './commands/secrets';
 import { createOutput } from './ui';
@@ -109,6 +109,49 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('aivoy secrets rewrap against Po
     const onlyNew = new LocalKeyProvider({ masterKey: NEW });
     expect(row!.key_id).toBe(onlyNew.currentKeyId());
     expect(await decryptSecret(onlyNew, { ciphertext: row!.encrypted_secret, wrappedKey: row!.wrapped_key, keyProvider: row!.key_provider, keyId: row!.key_id }, identityKeyAad(orgId, kid))).toBe(secret);
+  });
+
+  describe('webhook signing secrets', () => {
+    const org = async (id = orgId) => {
+      const [row] = await sql`select id, webhook_signing_secret as "webhookSigningSecret", webhook_wrapped_key as "webhookWrappedKey", webhook_key_provider as "webhookKeyProvider", webhook_key_id as "webhookKeyId" from organizations where id = ${id}`;
+      return row as unknown as Parameters<typeof openWebhookSecret>[1];
+    };
+    const label = async () => (await runChecks({ root: mkdtempSync(join(tmpdir(), 'aivoy-cli-')), env: env(), checkDocker: () => true })).find((c) => /webhook secret/.test(c.label));
+    const onlyNew = new LocalKeyProvider({ masterKey: NEW });
+    let otherId: string;
+
+    it('doctor warns about readable ones and ones on a previous master key', async () => {
+      await sql`update organizations set webhook_signing_secret = 'whsec', webhook_wrapped_key = null, webhook_key_provider = null, webhook_key_id = null where id = ${orgId}`;
+      otherId = crypto.randomUUID();
+      const s = await sealWebhookSecret(new LocalKeyProvider({ masterKey: OLD }), otherId, 'whsec_other');
+      await sql`insert into organizations (id, name, webhook_signing_secret, webhook_wrapped_key, webhook_key_provider, webhook_key_id)
+        values (${otherId}, 'Other', ${s.webhookSigningSecret}, ${s.webhookWrappedKey}, ${s.webhookKeyProvider}, ${s.webhookKeyId})`;
+      expect(await label()).toMatchObject({ status: 'warn', label: '2 webhook secret(s) need encrypting or rewrapping (1 not encrypted, 1 on a previous master key)' });
+    });
+
+    it('rewrap encrypts the readable one and moves the other to the current key', async () => {
+      const dry = capture();
+      expect(await secrets({ out: dry.out, sub: 'rewrap', dryRun: true })).toBe(0);
+      expect((await org()).webhookSigningSecret).toBe('whsec');
+      const c = capture();
+      expect(await secrets({ out: c.out, sub: 'rewrap' })).toBe(0);
+      expect(c.text()).toContain('encrypted 1 and rewrapped 1 of 2 webhook secret(s)');
+      expect((await org()).webhookSigningSecret).not.toBe('whsec');
+      expect(await openWebhookSecret(onlyNew, await org())).toBe('whsec');
+      expect(await openWebhookSecret(onlyNew, await org(otherId))).toBe('whsec_other');
+      expect(await label()).toMatchObject({ status: 'ok', label: 'webhook secrets use the current master key (2)' });
+    });
+
+    it('unseal-webhooks makes them readable again, for going back to a release without encryption', async () => {
+      const dry = capture();
+      expect(await secrets({ out: dry.out, sub: 'unseal-webhooks', dryRun: true })).toBe(0);
+      expect(dry.text()).toContain('would decrypt 2 webhook secret(s)');
+      expect((await org()).webhookWrappedKey).not.toBeNull();
+      expect(await secrets({ out: capture().out, sub: 'unseal-webhooks' })).toBe(0);
+      expect(await org()).toMatchObject({ webhookSigningSecret: 'whsec', webhookWrappedKey: null, webhookKeyProvider: null, webhookKeyId: null });
+      expect((await org(otherId)).webhookSigningSecret).toBe('whsec_other');
+      expect(await secrets({ out: capture().out, sub: 'rewrap' })).toBe(0);
+    });
   });
 
   it('doctor warns about keys that became server-to-server only', async () => {

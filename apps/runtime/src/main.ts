@@ -36,7 +36,7 @@ async function main() {
   // Same choice for rate-limit buckets: one Redis round trip per take when Redis is configured.
   const limiter = createRateLimiter(config.redis?.url ?? null, database);
   container.lifecycle.add({ name: 'rate-limiter', required: false, stop: () => limiter.stop() });
-  const maintenance = new Maintenance({ database, logger, retention: config.runtime.retention });
+  const maintenance = new Maintenance({ database, logger, keys, retention: config.runtime.retention });
   container.lifecycle.add({ name: 'maintenance', required: false, start: async () => maintenance.start(), stop: () => maintenance.stop() });
 
   const loader = new ContextLoader(db, keys);

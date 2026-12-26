@@ -26,7 +26,7 @@ describe.skipIf(!TEST_DATABASE_URL)('GET /embed/v1/config', () => {
     database = await freshDatabase('embedcfg');
     db = database.db;
     const user = await svc.upsertUser(db, { provider: 'dev', subject: 'owner', email: 'owner@example.com', name: null });
-    const org = await svc.createOrganization(db, { name: 'Shop', ownerUserId: user.id, ownerLabel: 'owner@example.com' });
+    const org = await svc.createOrganization(db, keys, { name: 'Shop', ownerUserId: user.id, ownerLabel: 'owner@example.com' });
     actor = { userId: user.id, organizationId: org.id, role: 'owner', label: 'owner@example.com' };
     await svc.createCredential(db, keys, actor, { provider: 'anthropic', label: 'main', apiKey: 'sk-ant-live-key', model: 'claude-x', baseUrl: null });
     pk = (await svc.createKey(db, actor, { label: 'dev', environment: 'development', allowedOrigins: [ORIGIN], monthlyMessageCap: null })).publicToken;

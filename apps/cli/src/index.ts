@@ -20,9 +20,14 @@ Commands:
                 --status     list pending migrations without applying them
   doctor      Check Node, configuration, database, pgvector, migrations and services
   secrets rewrap
-              Rewrap credential data keys with the current AIVOY_MASTER_KEY and
-              convert legacy v1 credentials. Keep old keys in
+              Rewrap the data keys of all stored secrets with the current
+              AIVOY_MASTER_KEY, convert legacy v1 credentials and encrypt
+              readable webhook secrets. Keep old keys in
               AIVOY_MASTER_KEYS_PREVIOUS until this has run.
+                --dry-run    report what would change without writing
+  secrets unseal-webhooks
+              Make webhook secrets readable again, before going back to a
+              release that cannot read encrypted ones. Stop the runtime first.
                 --dry-run    report what would change without writing
 
 Options:

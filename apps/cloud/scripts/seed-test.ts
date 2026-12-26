@@ -12,6 +12,7 @@
  */
 import { loadConfig, loadEnvFiles } from '@aivoy/config';
 import { createContainer } from '@aivoy/container';
+import { openWebhookSecret } from '@aivoy/secrets';
 import * as svc from '../lib/services';
 import { scriptActor } from './script-actor';
 
@@ -63,14 +64,14 @@ async function main() {
 
   const { version } = await svc.publish(db, actor, 'development', 'Seeded by scripts/seed-test.ts');
   const { publicToken } = await svc.createKey(db, actor, { label: 'seeded', environment: 'development', allowedOrigins: [allowedOrigin], monthlyMessageCap: null });
-  const org = await svc.getOrganization(db, actor);
+  const signingSecret = await openWebhookSecret(keys, await svc.getOrganization(db, actor));
 
   console.log('Seeded successfully:');
   console.log('  organizationId  :', actor.organizationId);
   console.log('  provider/model  :', provider, '/', model);
   console.log('  published       : development, version', version);
   console.log('  webhook         :', webhookUrl);
-  console.log('  signingSecret   :', org.webhookSigningSecret, '(set as AIVOY_WEBHOOK_SECRET)');
+  console.log('  signingSecret   :', signingSecret, '(set as AIVOY_WEBHOOK_SECRET)');
   console.log('  allowedOrigin   :', allowedOrigin);
   console.log('');
   console.log('  PUBLISHABLE KEY :', publicToken);
