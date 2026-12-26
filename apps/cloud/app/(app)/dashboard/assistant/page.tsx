@@ -48,6 +48,7 @@ export default async function AssistantPage() {
               : null
           }
           providers={providers}
+          usedProviderId={status.draft.model?.credentialId ?? null}
           collections={collections.map(({ id, name, documents }) => ({ id, name, documents }))}
         />
         </ReadOnly>

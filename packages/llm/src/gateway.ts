@@ -12,8 +12,8 @@ export interface GatewayOptions {
   /** Time allowed until the first event, and between events after that. */
   timeouts?: { firstEventMs: number; idleMs: number };
   /** Retries per model, only before any event has been forwarded. */
-  retry?: { attempts: number; baseMs: number; maxMs: number };
-  /** Opens after `failureThreshold` consecutive transient failures of one credential, for `openMs`. */
+  retry?: { attempts: number; baseMs: number; maxMs: number; /** No new attempt starts later than this after the first. */ withinMs?: number };
+  /** Opens after `failureThreshold` consecutive outages of one credential, for `openMs`. A rate limit is not an outage. */
   breaker?: { failureThreshold: number; openMs: number };
   now?: () => number;
   random?: () => number;
@@ -34,7 +34,8 @@ export interface CallRecord {
 
 const DEFAULTS = {
   timeouts: { firstEventMs: 30_000, idleMs: 30_000 },
-  retry: { attempts: 2, baseMs: 250, maxMs: 4_000 },
+  // Waits of 0.5 to 1, 1 to 2 and 2 to 4 seconds: a busy provider rarely recovers within milliseconds.
+  retry: { attempts: 3, baseMs: 1_000, maxMs: 8_000, withinMs: 45_000 },
   breaker: { failureThreshold: 5, openMs: 30_000 },
 };
 
@@ -80,8 +81,15 @@ export class CircuitBreaker {
     return true;
   }
 
+  /** The provider answered, even if only to refuse. */
   success(key: string) {
     this.state.delete(key);
+  }
+
+  /** The trial call ended without showing whether the provider works, so the next call may try. */
+  release(key: string) {
+    const s = this.state.get(key);
+    if (s) s.trial = false;
   }
 
   /** Records a transient failure. Returns true when this failure opened the breaker. */
@@ -169,6 +177,7 @@ export function createGateway(options: GatewayOptions = {}): ModelPort {
         continue;
       }
 
+      const firstStarted = now();
       for (let n = 0; n <= retry.attempts; n++) {
         const started = now();
         let firstEventMs: number | null = null;
@@ -208,16 +217,21 @@ export function createGateway(options: GatewayOptions = {}): ModelPort {
           span.setStatus({ code: SpanStatusCode.ERROR, message: error.kind });
           span.end();
           if (error.kind === 'cancelled') throw error;
-          if (error.transient && breaker.failure(ref.credentialId)) breakerCounter.add(1, { provider: ref.provider });
+          // A rate limit is an answer: opening the breaker for it would refuse every other chat on this credential.
+          if (!error.transient || error.kind === 'rate_limited') breaker.success(ref.credentialId);
+          else if (breaker.failure(ref.credentialId)) breakerCounter.add(1, { provider: ref.provider });
           // Output already reached the caller, or the failure is not worth repeating.
           if (firstEventMs !== null || !error.transient) throw error;
           lastError = error;
           if (n === retry.attempts || breaker.isOpen(ref.credentialId)) break;
           const backoff = Math.min(retry.maxMs, retry.baseMs * 2 ** n);
-          const wait = error.retryAfterMs !== undefined ? Math.min(error.retryAfterMs, 10_000) : Math.floor(random() * backoff);
+          const wait = error.retryAfterMs !== undefined ? Math.min(error.retryAfterMs, 10_000) : Math.floor((backoff / 2) * (1 + random()));
+          if (retry.withinMs !== undefined && now() + wait - firstStarted > retry.withinMs) break;
           await sleep(wait, req.signal);
         } finally {
           req.signal?.removeEventListener('abort', onAbort);
+          // Covers a cancelled call and a caller that stopped reading: neither reached a verdict above.
+          breaker.release(ref.credentialId);
         }
       }
     }

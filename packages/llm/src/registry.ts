@@ -11,6 +11,8 @@ export interface ModelInfo {
   price: { input: number; output: number; cachedInput?: number } | null;
   tools: boolean;
   plugins: ModelPlugin[];
+  /** Gemini 3 and later: how much the model thinks before it answers. Absent leaves the provider's default. */
+  thinkingLevel?: 'low';
 }
 
 /**
@@ -27,6 +29,8 @@ export const MODELS: ModelInfo[] = [
   { match: /^claude-.*sonnet/, contextWindow: 200_000, maxOutput: 64_000, price: { input: 3, output: 15, cachedInput: 0.3 }, tools: true, plugins: [] },
   { match: /^claude-.*opus/, contextWindow: 200_000, maxOutput: 32_000, price: null, tools: true, plugins: [] },
   { match: /^gemini-1\.5-flash/, contextWindow: 1_048_576, maxOutput: 8_192, price: { input: 0.075, output: 0.3 }, tools: true, plugins: [] },
+  // Support answers are short, and the visitor waits while the model thinks. Every Gemini 3 Flash text model accepts "low".
+  { match: /^gemini-3(\.\d+)?-flash(-lite)?(-preview)?$/, contextWindow: 1_048_576, maxOutput: 8_192, price: null, tools: true, plugins: [], thinkingLevel: 'low' },
   { match: /^gemini-/, contextWindow: 1_048_576, maxOutput: 8_192, price: null, tools: true, plugins: [] },
   { match: /^grok-3-mini/, contextWindow: 131_072, maxOutput: 16_384, price: { input: 0.3, output: 0.5 }, tools: true, plugins: [] },
   { match: /^grok-/, contextWindow: 131_072, maxOutput: 16_384, price: null, tools: true, plugins: [] },

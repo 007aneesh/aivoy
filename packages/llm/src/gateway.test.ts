@@ -25,13 +25,13 @@ const apiError = (statusCode: number, message = `HTTP ${statusCode}`, headers?: 
 
 /** A factory whose models play `steps` in order, one step per model call. */
 function scripted(steps: Step[]) {
-  const calls: { ref: ModelRef; prompt: unknown }[] = [];
+  const calls: { ref: ModelRef; prompt: unknown; providerOptions: unknown }[] = [];
   const factory = (ref: ModelRef) =>
     new MockLanguageModelV4({
       provider: ref.provider,
       modelId: ref.model,
       doStream: async (options) => {
-        calls.push({ ref, prompt: options.prompt });
+        calls.push({ ref, prompt: options.prompt, providerOptions: options.providerOptions });
         const step = steps.shift();
         if (!step) throw new Error('no scripted step left');
         if (step instanceof Error) throw step;
@@ -141,15 +141,15 @@ describe('gateway: failures', () => {
 
   it('moves to the fallback model when the primary stays unavailable', async () => {
     const records: CallRecord[] = [];
-    const { factory, calls } = scripted([apiError(503), apiError(503), apiError(503), [...text('from fallback'), finish()]]);
+    const { factory, calls } = scripted([apiError(503), apiError(503), apiError(503), apiError(503), [...text('from fallback'), finish()]]);
     const events = await collect(
       createGateway({ factory, ...fastOptions, onCall: (r) => records.push(r) }).stream(
         request({ fallbacks: [ref({ provider: 'anthropic', model: 'claude-sonnet-4-6', credentialId: 'cred-2' })] }),
       ),
     );
-    expect(calls.map((c) => c.ref.credentialId)).toEqual(['cred-1', 'cred-1', 'cred-1', 'cred-2']);
+    expect(calls.map((c) => c.ref.credentialId)).toEqual(['cred-1', 'cred-1', 'cred-1', 'cred-1', 'cred-2']);
     expect(events.at(-1)).toMatchObject({ provider: 'anthropic', model: 'claude-sonnet-4-6' });
-    expect(records.map((r) => r.outcome)).toEqual(['unavailable', 'unavailable', 'unavailable', 'ok']);
+    expect(records.map((r) => r.outcome)).toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable', 'ok']);
   });
 
   it('opens the circuit after repeated failures and skips the credential while open', async () => {
@@ -166,8 +166,61 @@ describe('gateway: failures', () => {
     expect((await collect(gateway.stream(request())))[0]).toEqual({ type: 'text-delta', text: 'back' });
   });
 
+  it('waits seconds, not milliseconds, between retries', async () => {
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    const { factory } = scripted([apiError(503), apiError(503), apiError(503), [...text('ok'), finish()]]);
+    await collect(createGateway({ factory, ...fastOptions, sleep, random: () => 0 }).stream(request()));
+    // The shortest waits jitter allows; the longest are twice as long.
+    expect(waits).toEqual([500, 1000, 2000]);
+  });
+
+  it('stops retrying once a visitor has waited too long', async () => {
+    let t = 0;
+    const sleep = async () => void (t += 50_000);
+    const { factory, calls } = scripted([apiError(503), apiError(503), apiError(503), apiError(503)]);
+    await expect(collect(createGateway({ factory, ...fastOptions, now: () => t, sleep }).stream(request()))).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('keeps serving other chats while some are rate limited', async () => {
+    const { factory } = scripted([...Array.from({ length: 12 }, () => apiError(429)), [...text('ok'), finish()]]);
+    const gateway = createGateway({ factory, ...fastOptions });
+    for (let i = 0; i < 3; i++) await expect(collect(gateway.stream(request()))).rejects.toMatchObject({ kind: 'rate_limited' });
+    expect((await collect(gateway.stream(request())))[0]).toEqual({ type: 'text-delta', text: 'ok' });
+  });
+
+  it.each([
+    ['is cancelled', 'cancel'],
+    ['is refused', 'refuse'],
+    ['is abandoned after some output', 'abandon'],
+  ])('recovers when the trial call after an outage %s', async (_name, how) => {
+    let t = 0;
+    const steps: Step[] = [apiError(503)];
+    const { factory } = scripted(steps);
+    const gateway = createGateway({ factory, ...fastOptions, timeouts: { firstEventMs: 5000, idleMs: 5000 }, now: () => t, retry: { attempts: 0, baseMs: 0, maxMs: 0 }, breaker: { failureThreshold: 1, openMs: 1000 } });
+    await expect(collect(gateway.stream(request()))).rejects.toMatchObject({ kind: 'unavailable' });
+
+    t = 1500;
+    if (how === 'cancel') {
+      steps.push('hang');
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 10);
+      await expect(collect(gateway.stream(request({ signal: controller.signal })))).rejects.toMatchObject({ kind: 'cancelled' });
+    } else if (how === 'refuse') {
+      steps.push(apiError(400));
+      await expect(collect(gateway.stream(request()))).rejects.toMatchObject({ kind: 'bad_request' });
+    } else {
+      steps.push([...text('one', 'two'), finish()]);
+      for await (const _ of gateway.stream(request())) break;
+    }
+
+    steps.push([...text('back'), finish()]);
+    expect((await collect(gateway.stream(request())))[0]).toEqual({ type: 'text-delta', text: 'back' });
+  });
+
   it('times out when the model sends nothing', async () => {
-    const { factory } = scripted(['hang', 'hang', 'hang']);
+    const { factory } = scripted(['hang', 'hang', 'hang', 'hang']);
     await expect(collect(createGateway({ factory, ...fastOptions, timeouts: { firstEventMs: 20, idleMs: 20 } }).stream(request()))).rejects.toMatchObject({ kind: 'timeout' });
   });
 
@@ -220,6 +273,23 @@ describe('classifyError', () => {
     expect(classifyError(new TypeError('fetch failed')).kind).toBe('unavailable');
     expect(new ModelError('timeout', 'x').transient).toBe(true);
     expect(new ModelError('auth_failed', 'x').transient).toBe(false);
+  });
+});
+
+describe('thinking', () => {
+  const sent = async (model: string) => {
+    const { factory, calls } = scripted([[...text('ok'), finish()]]);
+    await collect(createGateway({ factory, ...fastOptions }).stream(request({ model: ref({ provider: 'gemini', model }) })));
+    return calls[0]!.providerOptions;
+  };
+
+  it.each(['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'])('asks %s to think little, so the answer starts sooner', async (model) => {
+    expect(await sent(model)).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
+  });
+
+  // They refuse the setting, or think more because their owner chose a model for that.
+  it.each(['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-image-preview'])('leaves %s alone', async (model) => {
+    expect(await sent(model)).toBeUndefined();
   });
 });
 

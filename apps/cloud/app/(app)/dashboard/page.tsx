@@ -111,7 +111,7 @@ export default async function DashboardPage() {
           title="Configure the assistant"
           subtitle={
             hasAssistantConfigured
-              ? `${assistantRow?.name ?? 'Assistant'} — ${assistantRow?.systemPrompt ? 'system prompt set.' : 'using defaults.'}`
+              ? `${assistantRow.name} answers with ${status.draft.model!.provider}/${status.draft.model!.model}${assistantRow.systemPrompt ? ' and your system prompt.' : ' and the default instructions.'}`
               : 'Pick a provider for the assistant, name, greeting, system prompt.'
           }
           href="/dashboard/assistant"

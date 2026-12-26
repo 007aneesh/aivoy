@@ -62,6 +62,7 @@ export async function* streamOnce(
     messages: toSdkMessages(req.messages),
     ...(req.tools.length ? { tools: toSdkTools(req.tools) } : {}),
     maxOutputTokens: req.maxOutputTokens ?? info.maxOutput,
+    ...(info.thinkingLevel ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: info.thinkingLevel } } } } : {}),
     maxRetries: 0,
     abortSignal: signal,
     // Errors arrive as `error` parts and are classified below; the default handler prints them to stderr.

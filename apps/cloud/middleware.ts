@@ -4,9 +4,9 @@ import { devAuthEnabled } from './lib/auth/mode';
 
 const isProtectedRoute = createRouteMatcher(['/dashboard(.*)', '/invite(.*)']);
 
-// The public embed API authenticates with a publishable key, not a console
-// session, so it skips the auth middleware. OPTIONS is answered here so
-// cross-origin preflights cost nothing.
+// The public embed API authenticates with a publishable key or a session
+// token, so it never reaches Clerk, which throws on tokens it cannot decode.
+// OPTIONS is answered here so cross-origin preflights cost nothing.
 const isPublicEmbedRoute = createRouteMatcher(['/embed/(.*)']);
 
 function corsHeaders(origin: string | null): Record<string, string> {
@@ -21,17 +21,12 @@ function corsHeaders(origin: string | null): Record<string, string> {
   };
 }
 
-function embedPreflight(req: NextRequest): NextResponse | null {
-  if (isPublicEmbedRoute(req) && req.method === 'OPTIONS') {
-    return new NextResponse(null, { status: 204, headers: corsHeaders(req.headers.get('origin')) });
-  }
-  return null;
+function embed(req: NextRequest): NextResponse {
+  if (req.method === 'OPTIONS') return new NextResponse(null, { status: 204, headers: corsHeaders(req.headers.get('origin')) });
+  return NextResponse.next();
 }
 
 const withClerk = clerkMiddleware(async (auth, req) => {
-  const preflight = embedPreflight(req);
-  if (preflight) return preflight;
-  if (isPublicEmbedRoute(req)) return NextResponse.next();
   if (isProtectedRoute(req)) await auth.protect();
 });
 
@@ -39,7 +34,8 @@ const withClerk = clerkMiddleware(async (auth, req) => {
 const devAuth = devAuthEnabled();
 
 export default function middleware(req: NextRequest, event: NextFetchEvent) {
-  if (devAuth) return embedPreflight(req) ?? NextResponse.next();
+  if (isPublicEmbedRoute(req)) return embed(req);
+  if (devAuth) return NextResponse.next();
   return withClerk(req, event);
 }
 

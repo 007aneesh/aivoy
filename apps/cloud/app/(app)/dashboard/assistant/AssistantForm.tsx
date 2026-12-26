@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
 import { unwrap } from '@/lib/action-result';
+import { providerPlaceholder } from '@/lib/default-provider';
 import { saveAssistant } from './actions';
 
 export interface AssistantFormProps {
@@ -17,12 +18,14 @@ export interface AssistantFormProps {
     knowledge: { collectionIds: string[]; mode: 'auto' | 'tool' } | null;
   } | null;
   providers: { id: string; label: string; provider: string; model: string }[];
+  /** The key the draft answers with, chosen or not. */
+  usedProviderId: string | null;
   collections: { id: string; name: string; documents: number }[];
 }
 
 const PRESET_ACCENTS = ['#6d28d9', '#2563eb', '#059669', '#dc2626', '#d97706', '#0f172a'];
 
-export function AssistantForm({ initial, providers, collections }: AssistantFormProps) {
+export function AssistantForm({ initial, providers, usedProviderId, collections }: AssistantFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -64,7 +67,7 @@ export function AssistantForm({ initial, providers, collections }: AssistantForm
             defaultValue={initial?.providerCredentialId ?? ''}
             disabled={providers.length === 0}
           >
-            <option value="">— select —</option>
+            <option value="">{initial?.providerCredentialId ? 'Automatic' : providerPlaceholder(providers, usedProviderId)}</option>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label} ({p.provider}/{p.model})
