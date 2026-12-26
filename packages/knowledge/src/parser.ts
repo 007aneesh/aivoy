@@ -33,8 +33,11 @@ export function createThreadParser(options: ThreadParserOptions): Parser {
   return (bytes, mime) => runInThread<ParsedDocument>(options, { task: 'document', bytes, mime });
 }
 
-/** The same protection for the pages a crawl reads links from. A real page takes milliseconds. */
-export function createThreadPageReader({ timeoutMs = 10_000, ...options }: ThreadParserOptions): PageReader {
+/**
+ * The same protection for the pages a crawl reads links from. A page takes
+ * about 0.1 seconds, most of it to start the thread; small hosts share little CPU, so the limit is generous.
+ */
+export function createThreadPageReader({ timeoutMs = 30_000, ...options }: ThreadParserOptions): PageReader {
   return {
     page: (bytes) => runInThread<PageInfo>({ ...options, timeoutMs }, { task: 'page', bytes }),
     sitemap: (bytes) => runInThread<Sitemap>({ ...options, timeoutMs }, { task: 'sitemap', bytes }),
