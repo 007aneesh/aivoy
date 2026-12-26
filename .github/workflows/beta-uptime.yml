@@ -1,0 +1,45 @@
+# Checks that the hosted beta is up. See .github/scripts/beta-monitor.mjs.
+# When a scheduled run fails, GitHub emails the person who last changed the cron line.
+name: Beta uptime
+
+on:
+  schedule:
+    # Every 3 hours. Each check keeps the free Render service (750 hours a month) and the
+    # free Neon database (100 compute hours a month) awake for about 15 minutes.
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/scripts/beta-monitor*
+      - .github/workflows/beta-*.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    name: Monitor tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test .github/scripts/beta-monitor.test.mjs
+
+  check:
+    name: Beta is up
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/scripts/beta-monitor.mjs up
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

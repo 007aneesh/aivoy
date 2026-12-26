@@ -1,0 +1,33 @@
+# Asks the hosted beta one question a day. See .github/scripts/beta-monitor.mjs.
+# Needs the repository secret AIVOY_BETA_KEY: a publishable key of the beta whose allowed
+# website is https://aivoy-beta.vercel.app, and whose assistant uses the "Beta test" collection.
+name: Beta test chat
+
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+    inputs:
+      expect:
+        description: Text the answer must contain. Enter something wrong to see the alert arrive.
+        default: '37'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  chat:
+    name: Beta answers a question
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/scripts/beta-monitor.mjs chat
+        env:
+          BETA_KEY: ${{ secrets.AIVOY_BETA_KEY }}
+          EXPECT: ${{ inputs.expect }}
+          GITHUB_TOKEN: ${{ github.token }}
