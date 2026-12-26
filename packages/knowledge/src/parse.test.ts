@@ -63,7 +63,7 @@ describe('createThreadParser', () => {
   });
 
   it('refuses a file nested too deeply, without asking for a retry', async () => {
-    const deep = '<div>'.repeat(30_000) + 'x';
+    const deep = '<div>'.repeat(15_000) + 'x';
     await expect(createThreadParser({ entry })(text(deep), MIME.html)).rejects.toThrow(new PermanentError('This file is nested too deeply to read.'));
   });
 
