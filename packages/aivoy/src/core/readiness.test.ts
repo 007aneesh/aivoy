@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { proxyAdapter } from '../adapters/proxy';
 import { MessageBubble } from '../ui/MessageBubble';
 import { createElement } from 'react';
+import { delta, done, FakeServer, MemoryStorage } from '../v2/fake-server';
+import { V2Client } from '../v2/client';
+import { V2Engine } from '../v2/engine';
+import { ConciergeProvider, useConciergeContext } from './ConciergeProvider';
+import { createConciergeStore } from './store';
 import { runTurn } from './engine';
 import { Readiness } from './readiness';
 import { ToolRegistry } from './toolRegistry';
@@ -93,6 +98,64 @@ describe('Readiness', () => {
     expect(finalized).toEqual([last!.id]);
     expect(log).toEqual([READY]);
     expect(probes).toBe(1);
+  });
+
+  /** A v2 client on `host`, whose console answers `probes` when asked if chat is up. */
+  function v2(host: string, probes: boolean[]) {
+    const server = new FakeServer();
+    const asked: string[] = [];
+    const client = new V2Client({
+      host,
+      publishableKey: 'pk_test_k',
+      storage: new MemoryStorage(),
+      now: () => server.now,
+      sleep: async (ms) => void (server.now += ms),
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (!url.endsWith('/v1/ready')) return server.fetch(url.replace('/embed', ''), init);
+        asked.push(url);
+        return Response.json({ ready: probes.length > 1 ? probes.shift() : probes[0] });
+      },
+    });
+    const store = createConciergeStore();
+    const engine = new V2Engine({ client, store, registry: new ToolRegistry([]), context: {}, emit: () => {}, storage: new MemoryStorage(), storageKey: 'k' });
+    return { server, asked, client, store, engine };
+  }
+
+  it('v2: wakes the service at page load, and sends a message once it is up', async () => {
+    const { server, asked, client, store, engine } = v2('https://c.example/embed/', [false, false, true]);
+    const seen: boolean[] = [];
+    client.readiness!.subscribe(() => seen.push(client.readiness!.waking()));
+    server.turns.push({ events: [delta('Hello'), done()] });
+    void engine.hydrate();
+    expect(asked).toEqual([READY]);
+    await engine.send('hi');
+    expect(asked).toHaveLength(3);
+    expect(seen).toEqual([true, false]);
+    expect(server.log.filter((l) => l.endsWith('/messages'))).toHaveLength(1);
+    expect(store.getState().messages.at(-1)!.parts).toEqual([{ kind: 'text', text: 'Hello' }]);
+  });
+
+  it('v2: asks nothing when the host is the runtime, which cannot wake itself', async () => {
+    const { server, asked, client, engine } = v2('https://chat.example', [false]);
+    server.turns.push({ events: [delta('Hello'), done()] });
+    await engine.hydrate();
+    await engine.send('hi');
+    expect(client.readiness).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it('v2: the widget shows what its client knows, unless it is given another', () => {
+    const { client } = v2('https://c.example/embed', [true]);
+    const own = new Readiness({ url: READY });
+    const used = (readiness?: Readiness) => {
+      let value: unknown;
+      const Probe = () => ((value = useConciergeContext().readiness), null);
+      renderToStaticMarkup(createElement(ConciergeProvider, { cloud: { client, storageKey: 'k' }, assistant: { name: 'A' }, readiness, children: createElement(Probe) }));
+      return value;
+    };
+    expect(used()).toBe(client.readiness);
+    expect(used(own)).toBe(own);
   });
 
   it('tells the visitor under the waiting message only', () => {

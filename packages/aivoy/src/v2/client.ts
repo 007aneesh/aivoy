@@ -1,23 +1,12 @@
 import { parseSse } from '@aivoy/protocol';
+import { Readiness } from '../core/readiness';
+import { V2Error } from './error';
 import type { ClientToolDef, ConversationListResponse, ConversationResponse, ErrorBody, PublicConfig, RunEvent, SessionResponse } from './wire';
 
-/** A failure the server or the network reported, with what the UI needs to show it. */
-export class V2Error extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status: number,
-    readonly retryable: boolean,
-    /** From `Retry-After` on a 429. */
-    readonly retryAfterSec: number | null = null,
-  ) {
-    super(message);
-    this.name = 'V2Error';
-  }
-}
+export { V2Error };
 
 export interface V2ClientOptions {
-  /** aivoy runtime or console origin, e.g. `https://chat.example.com`. */
+  /** The console's address with `/embed`, e.g. `https://aivoy.example.com/embed`, or the runtime's origin. */
   host: string;
   /** Publishable key (`pk_...`). */
   publishableKey: string;
@@ -69,6 +58,11 @@ function defaultStorage(): Storage | null {
  */
 export class V2Client {
   config: PublicConfig | null = null;
+  /**
+   * Wakes a chat service that sleeps, and holds requests until it is up. Only
+   * the console can do that, so null when `host` is the runtime itself.
+   */
+  readonly readiness: Readiness | null;
   private session: StoredSession | null = null;
   private pending: Promise<StoredSession> | null = null;
   /** Raised by `logout`, so a session requested before it is never stored. */
@@ -84,9 +78,11 @@ export class V2Client {
     this.host = opts.host.replace(/\/$/, '');
     this.storageKey = `aivoy:v2:session:${opts.publishableKey.slice(0, 16)}`;
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
-    this.doFetch = opts.fetch ?? ((...args) => fetch(...args));
     this.now = opts.now ?? Date.now;
     this.sleep = opts.sleep ?? defaultSleep;
+    const doFetch: typeof fetch = opts.fetch ?? ((...args) => fetch(...args));
+    this.readiness = this.host.endsWith('/embed') ? new Readiness({ url: `${this.host}/v1/ready`, fetch: doFetch, now: this.now, sleep: this.sleep }) : null;
+    this.doFetch = this.readiness?.fetch ?? doFetch;
     this.session = this.readStored();
   }
 

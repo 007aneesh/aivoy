@@ -1,4 +1,4 @@
-import { V2Error } from '../v2/client';
+import { V2Error } from '../v2/error';
 
 const POLL_MS = 2_000;
 /** Say "waking up" only when the wait is long enough to notice. */

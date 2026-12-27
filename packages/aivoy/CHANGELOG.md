@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.1]
+
+### Fixed
+- With the `cloud` prop, a visitor who writes while the chat service sleeps reads that it is waking up, instead of seeing only dots. The widget also wakes the service when the page loads, as the script tag does. Needs a `host` that ends in `/embed`.
+
+### Added
+- `Readiness`, to do the same for an `adapter`. The `readiness` prop came in 0.2.0, but the class to pass was not exported.
+
 ## [0.2.0]
 
 Existing code keeps working: `adapter` and protocol v1 have not changed. Look at the page after you upgrade, because the default look has.
