@@ -1,69 +1,42 @@
 'use client';
 
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { NavIcon, type NavIconName } from '@/components/NavIcon';
 
-type Item = { href: string; label: string; section?: string; needs?: 'audit' | 'usage' };
+type Item = { href: string; label: string; icon: NavIconName; section?: string; needs?: 'audit' | 'usage' };
 
 const ALL_ITEMS: Item[] = [
-  { href: '/dashboard',            label: 'Overview' },
-  { href: '/dashboard/playground', label: 'Playground' },
-  { href: '/dashboard/assistant',  label: 'Assistant',   section: 'Build' },
-  { href: '/dashboard/knowledge',  label: 'Knowledge' },
-  { href: '/dashboard/tools',      label: 'Tools' },
-  { href: '/dashboard/providers',  label: 'AI models' },
-  { href: '/dashboard/releases',   label: 'Releases',    section: 'Launch' },
-  { href: '/dashboard/tokens',     label: 'Keys' },
-  { href: '/dashboard/limits',     label: 'Limits' },
-  { href: '/dashboard/members',    label: 'Members',     section: 'Organization' },
-  { href: '/dashboard/usage',      label: 'Usage',       needs: 'usage' },
-  { href: '/dashboard/audit',      label: 'Audit log',   needs: 'audit' },
+  { href: '/dashboard',            label: 'Overview', icon: 'overview' },
+  { href: '/dashboard/playground', label: 'Playground', icon: 'playground' },
+  { href: '/dashboard/assistant',  label: 'Assistant', icon: 'assistant', section: 'Build' },
+  { href: '/dashboard/knowledge',  label: 'Knowledge', icon: 'knowledge' },
+  { href: '/dashboard/tools',      label: 'Tools', icon: 'tools' },
+  { href: '/dashboard/providers',  label: 'AI models', icon: 'models' },
+  { href: '/dashboard/releases',   label: 'Releases', icon: 'releases', section: 'Launch' },
+  { href: '/dashboard/tokens',     label: 'Keys', icon: 'keys' },
+  { href: '/dashboard/limits',     label: 'Limits', icon: 'limits' },
+  { href: '/dashboard/members',    label: 'Members', icon: 'members', section: 'Organization' },
+  { href: '/dashboard/usage',      label: 'Usage', icon: 'usage', needs: 'usage' },
+  { href: '/dashboard/audit',      label: 'Audit log', icon: 'audit', needs: 'audit' },
 ];
 
 export function DashboardNav({ canReadAudit, canReadUsage }: { canReadAudit: boolean; canReadUsage: boolean }) {
   const pathname = usePathname();
   const ITEMS = ALL_ITEMS.filter((i) => (i.needs === 'audit' ? canReadAudit : i.needs === 'usage' ? canReadUsage : true));
   return (
-    <nav aria-label="Console" style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 1 }}>
-      {ITEMS.map((item, idx) => {
-        const isActive =
-          item.href === '/dashboard'
-            ? pathname === '/dashboard'
-            : pathname?.startsWith(item.href);
-        const showHeader = !!item.section;
+    <nav aria-label="Console" className="nav">
+      {ITEMS.map((item) => {
+        const isActive = item.href === '/dashboard' ? pathname === '/dashboard' : pathname?.startsWith(item.href);
         return (
-          <div key={item.href}>
-            {showHeader && (
-              <div
-                style={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: 'var(--muted)',
-                  padding: '14px 8px 4px',
-                }}
-              >
-                {item.section}
-              </div>
-            )}
-            <Link
-              href={item.href}
-              aria-current={isActive ? 'page' : undefined}
-              className="nav-link"
-              style={{
-                display: 'block',
-                padding: '7px 10px',
-                borderRadius: 6,
-                fontSize: 13,
-                color: isActive ? 'var(--accent)' : 'var(--fg-soft)',
-                background: isActive ? 'var(--accent-soft)' : undefined,
-                fontWeight: isActive ? 500 : 400,
-                textDecoration: 'none',
-                transition: 'background-color 120ms, color 120ms',
-              }}
-            >
+          <Fragment key={item.href}>
+            {item.section && <div className="nav-title">{item.section}</div>}
+            <Link href={item.href} aria-current={isActive ? 'page' : undefined} className="nav-link">
+              <NavIcon name={item.icon} />
               {item.label}
             </Link>
-          </div>
+          </Fragment>
         );
       })}
     </nav>

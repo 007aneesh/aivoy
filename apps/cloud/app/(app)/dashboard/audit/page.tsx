@@ -27,24 +27,24 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
         {entries.length === 0 ? (
           <Empty>No events{before ? ' before this point' : ''}.</Empty>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <div className="table-scroll"><table className="table">
             <thead>
-              <tr style={{ textAlign: 'left' }}>
-                <Th>When</Th>
-                <Th>Who</Th>
-                <Th>Action</Th>
-                <Th>Details</Th>
+              <tr>
+                <th>When</th>
+                <th>Who</th>
+                <th>Action</th>
+                <th>Details</th>
               </tr>
             </thead>
             <tbody>
               {entries.map((e) => (
-                <tr key={e.id} style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top' }}>
-                  <Td>
+                <tr key={e.id}>
+                  <td>
                     <span className="text-xs"><LocalTime at={e.createdAt} /></span>
                     {e.ip && <div className="text-xs muted">{e.ip}</div>}
-                  </Td>
-                  <Td>{e.actorLabel}</Td>
-                  <Td>
+                  </td>
+                  <td>{e.actorLabel}</td>
+                  <td>
                     <code className="code">{e.action}</code>
                     {e.targetType && (
                       <div className="text-xs muted">
@@ -52,18 +52,18 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                         {e.targetId ? ` ${e.targetId.slice(0, 13)}` : ''}
                       </div>
                     )}
-                  </Td>
-                  <Td>
+                  </td>
+                  <td>
                     {Object.keys(e.metadata).length > 0 && (
                       <code className="text-xs" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                         {JSON.stringify(e.metadata)}
                       </code>
                     )}
-                  </Td>
+                  </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Section>
       {entries.length === PAGE && (
@@ -73,12 +73,4 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       )}
     </div>
   );
-}
-
-function Th({ children }: { children: React.ReactNode }) {
-  return <th style={{ padding: '8px 12px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>{children}</th>;
-}
-
-function Td({ children }: { children: React.ReactNode }) {
-  return <td style={{ padding: '10px 12px' }}>{children}</td>;
 }

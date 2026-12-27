@@ -75,29 +75,29 @@ export default async function ReleasesPage() {
         {versions.length === 0 ? (
           <Empty>Nothing published yet.</Empty>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <div className="table-scroll"><table className="table">
             <thead>
-              <tr style={{ textAlign: 'left' }}>
-                <Th>Version</Th>
-                <Th>Note</Th>
-                <Th>By</Th>
-                <Th>Live in</Th>
-                <Th>Roll back</Th>
+              <tr>
+                <th>Version</th>
+                <th>Note</th>
+                <th>By</th>
+                <th>Live in</th>
+                <th>Roll back</th>
               </tr>
             </thead>
             <tbody>
               {versions.map((v) => (
-                <tr key={v.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <Td>
+                <tr key={v.id}>
+                  <td>
                     <strong>v{v.version}</strong>
                     <div className="text-xs muted"><LocalTime at={v.createdAt} /></div>
-                  </Td>
-                  <Td>{v.note ?? <span className="muted">—</span>}</Td>
-                  <Td className="text-xs">{v.createdByEmail ?? (v.createdBy ? 'deleted user' : 'migration')}</Td>
-                  <Td>
+                  </td>
+                  <td>{v.note ?? <span className="muted">—</span>}</td>
+                  <td className="text-xs">{v.createdByEmail ?? (v.createdBy ? 'deleted user' : 'migration')}</td>
+                  <td>
                     {v.liveIn.length ? v.liveIn.map((e) => <Badge key={e} tone="good">{e}</Badge>) : <span className="muted">—</span>}
-                  </Td>
-                  <Td>
+                  </td>
+                  <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {(['development', 'production'] as const)
                         .filter((slug) => !v.liveIn.includes(slug) && canRelease(slug))
@@ -113,11 +113,11 @@ export default async function ReleasesPage() {
                           </ActionButton>
                         ))}
                     </div>
-                  </Td>
+                  </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Section>
 
@@ -125,30 +125,22 @@ export default async function ReleasesPage() {
         {releases.length === 0 ? (
           <Empty>No releases yet.</Empty>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <div className="table-scroll"><table className="table">
             <tbody>
               {releases.map((r) => (
-                <tr key={r.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <Td className="text-xs muted"><LocalTime at={r.createdAt} /></Td>
-                  <Td>
+                <tr key={r.id}>
+                  <td className="text-xs muted"><LocalTime at={r.createdAt} /></td>
+                  <td>
                     {ACTION_LABEL[r.action]} <strong>{r.environment}</strong> to v{r.version}
                     {r.previousVersion != null && <span className="muted"> (was v{r.previousVersion})</span>}
-                  </Td>
-                  <Td className="text-xs">{r.actorEmail ?? 'migration'}</Td>
+                  </td>
+                  <td className="text-xs">{r.actorEmail ?? 'migration'}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Section>
     </div>
   );
-}
-
-function Th({ children }: { children: React.ReactNode }) {
-  return <th style={{ padding: '8px 12px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>{children}</th>;
-}
-
-function Td({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <td className={className} style={{ padding: '10px 12px', verticalAlign: 'middle' }}>{children}</td>;
 }

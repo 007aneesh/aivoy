@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
+import { AuthPage } from '@/components/AuthPage';
 import { OwnSignIn } from '@/components/OwnSignIn';
 import { devAuthEnabled } from '@/lib/auth/mode';
 
@@ -10,15 +11,8 @@ export default function SignInPage({ searchParams }: { searchParams: Promise<Rec
   // The dev auth provider signs everyone in; there is nothing to sign in to.
   if (devAuthEnabled()) redirect('/dashboard');
   return (
-    <main
-      style={{
-        minHeight: '100vh',
-        display: 'grid',
-        placeItems: 'center',
-        padding: 24,
-      }}
-    >
+    <AuthPage>
       <OwnSignIn mode="sign-in" searchParams={searchParams} />
-    </main>
+    </AuthPage>
   );
 }

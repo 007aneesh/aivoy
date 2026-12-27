@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { authorize } from '@aivoy/core';
+import { Brand } from '@/components/Brand';
 import { AccountButton } from '@/components/auth';
 import { requireSession } from '@/lib/auth/session';
 import { MobileShellNav } from '@/components/MobileShellNav';
@@ -18,22 +19,7 @@ export default async function DashboardLayout({
 
   const sidebarBody = (
     <>
-      <Link
-        href="/dashboard"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '6px 8px',
-          color: 'inherit',
-          fontWeight: 700,
-          fontSize: 16,
-          letterSpacing: '-0.01em',
-        }}
-      >
-        <span className="brand-badge">a</span>
-        aivoy
-      </Link>
+      <Brand href="/dashboard" />
 
       <OrgSwitcher organizations={session.organizations} activeId={session.activeOrganization.id} />
 
@@ -50,7 +36,7 @@ export default async function DashboardLayout({
 
   return (
     <div className="app-shell">
-      <MobileShellNav brandHref="/dashboard" brandLabel="aivoy">
+      <MobileShellNav brandHref="/dashboard">
         {sidebarBody}
       </MobileShellNav>
       <aside className="app-sidebar desktop-only">{sidebarBody}</aside>

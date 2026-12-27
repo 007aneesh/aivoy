@@ -1,56 +1,52 @@
 import Link from 'next/link';
 import { AuthSwitch } from '@/components/auth';
-
+import { Brand } from '@/components/Brand';
 import { embedSnippet } from '@/lib/snippet';
+import { Trace } from './Trace';
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://aivoy.vercel.app';
 
 export default function HomePage() {
+  const snippet = embedSnippet(APP_URL, 'pk_…');
   return (
     <>
       <Header />
       <main className="landing">
         <section className="hero">
-          <div>
-            <h1>Answer every visitor with an AI assistant that knows your business</h1>
-            <p>It answers from your website and documents, looks things up on your own systems, and goes on your site with one line of code. Open source, with the AI model you choose.</p>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <AuthSwitch
-                signedOut={
-                  <Link href="/sign-up" className="btn btn-primary btn-lg">
-                    Build your assistant
-                  </Link>
-                }
-                signedIn={
-                  <Link href="/dashboard" className="btn btn-primary btn-lg">
-                    Open your console
-                  </Link>
-                }
-              />
+          <h1>Your website can answer back</h1>
+          <div className="hero-lead">
+            <p>aivoy is an AI assistant for your site. It reads your pages and documents, looks things up on your own systems, and shows visitors where an answer came from. Open source, with the AI model you choose.</p>
+            <div className="hero-actions">
+              <Start className="btn btn-primary btn-lg" />
               <Link href="/docs" className="btn btn-secondary btn-lg">
                 Read the docs
               </Link>
             </div>
           </div>
-          <Demo />
+          <Trace />
         </section>
 
         <section>
           <h2>Live in four steps</h2>
-          <ol className="landing-grid landing-steps">
-            <Point title="1. Connect a model" body="Use your own OpenAI, Anthropic, Gemini, Groq or Grok account. You pay them directly." />
-            <Point title="2. Describe it" body="Say what your business does and how the assistant should talk. Start from an example." />
-            <Point title="3. Try it" body="Ask what your visitors would ask, and adjust until the answers are right." />
-            <Point title="4. Add it to your site" body="Paste one line of code. It works on any website, with no other changes." />
+          <ol className="steps">
+            <Point title="Connect a model" body="Use your own OpenAI, Anthropic, Gemini, Groq or Grok account. You pay them directly." />
+            <Point title="Describe it" body="Say what your business does and how the assistant should talk. Start from an example." />
+            <Point title="Try it" body="Ask what your visitors would ask, and adjust until the answers are right." />
+            <Point title="Add one line" body="Paste the code into your site. It works on any website, with no other changes." />
           </ol>
-          <pre className="code code-block" style={{ marginTop: 32 }}>{embedSnippet(APP_URL, 'pk_…')}</pre>
+          <div className="snippet">
+            <code tabIndex={0}>{snippet.replace(/\s+/g, ' ').replace(' >', '>')}</code>
+          </div>
         </section>
 
-        <section>
-          <h2>What you get</h2>
-          <ul className="landing-grid">
-            <Point title="Answers with sources" body="Add your website or documents. Visitors see which page an answer came from." />
-            <Point title="Your live data" body="The assistant asks your server about orders, stock or bookings through signed requests. Your data stays with you." />
+        <section className="split">
+          <div>
+            <h2>Built for the day after launch</h2>
+            <p>Getting a chat window on a page is easy. These are the parts you need once visitors depend on it.</p>
+          </div>
+          <ul className="facts">
+            <Point title="Answers with sources" body="Add your website or documents. The assistant cites the page it used, so visitors can check." />
+            <Point title="Your live data" body="It asks your server about orders, stock or bookings through signed requests. Your database stays where it is." />
             <Point title="Safe changes" body="Edits stay private until you publish them, and you can go back to an older version in one click." />
             <Point title="Made for teams" body="Give colleagues roles, invite them with a link and see who changed what." />
             <Point title="Costs under control" body="Set limits per visitor, per site and per month, and see usage by day." />
@@ -58,55 +54,64 @@ export default function HomePage() {
           </ul>
         </section>
 
-        <section>
-          <h2>Questions</h2>
-          <Faq q="What does it cost?" a="aivoy is free and open source. You pay your AI provider for the messages your assistant answers. Gemini and Groq have free plans to start with." />
-          <Faq q="Do I need a developer?" a="Not to build and test the assistant. Someone who can edit your site's HTML has to paste the code once. Connecting live data does need a developer." />
-          <Faq q="Is my AI provider key safe?" a="We store it encrypted and use it only on the server to call your provider. It never reaches your visitors' browsers, and nobody can read it back in the console." />
-          <Faq
-            q="Can I build my own chat window?"
-            a={
-              <>
-                Yes. The <code className="code">aivoy</code> npm package has React components and a hook without any interface. The <Link href="/docs">docs</Link> show how.
-              </>
-            }
-          />
+        <section className="split">
+          <h2>Questions people ask first</h2>
+          <div>
+            <Faq q="What does it cost?" a="aivoy is free and open source. You pay your AI provider for the messages your assistant answers. Gemini and Groq have free plans to start with." />
+            <Faq q="Do I need a developer?" a="Not to build and test the assistant. Someone who can edit your site's HTML has to paste the code once. Connecting live data does need a developer." />
+            <Faq q="Is my AI provider key safe?" a="We store it encrypted and use it only on the server to call your provider. It never reaches your visitors' browsers, and nobody can read it back in the console." />
+            <Faq
+              q="Can I build my own chat window?"
+              a={
+                <>
+                  Yes. The <code className="code">aivoy</code> npm package has React components and a hook without any interface. The <Link href="/docs/install#react">docs</Link> show how.
+                </>
+              }
+            />
+          </div>
+        </section>
+
+        <section className="closing">
+          <h2>Ask your own site a question today</h2>
+          <Start className="btn btn-mark btn-lg" />
         </section>
       </main>
-      <footer className="row" style={{ borderTop: '1px solid var(--border)', padding: 24, justifyContent: 'center', gap: 20, fontSize: 13 }}>
-        <Link href="/docs">Docs</Link>
-        <a href="https://github.com/007aneesh/aivoy">GitHub</a>
-        <Link href="/dashboard">Console</Link>
+      <footer className="site-footer">
+        <div>
+          <Brand />
+          <span className="spacer" />
+          <Link href="/docs">Docs</Link>
+          <Link href="/docs/self-hosting">Self-hosting</Link>
+          <a href="https://github.com/007aneesh/aivoy">GitHub</a>
+          <a href="https://www.npmjs.com/package/aivoy">npm</a>
+          <Link href="/dashboard">Console</Link>
+        </div>
       </footer>
     </>
   );
 }
 
-/** What visitors see. A picture in HTML, so it stays sharp and follows the theme. */
-function Demo() {
+/** The way in, worded for who is looking. */
+function Start({ className }: { className: string }) {
   return (
-    <div className="demo" role="img" aria-label="Example chat: a visitor asks about returning shoes, and the assistant answers with the source page and looks up the order.">
-      <div aria-hidden>
-        <div className="demo-head">Ask Juniper Shoes</div>
-        <div className="demo-body">
-          <span className="bubble">Hi! Looking for something, or need help with an order?</span>
-          <span className="bubble is-visitor">Can I return shoes I wore once?</span>
-          <span className="bubble">
-            Yes, within 30 days, if the soles are clean. Returns are free.
-            <br />
-            <span className="pill" style={{ marginTop: 8 }}>Source: Returns</span>
-          </span>
-          <span className="bubble is-visitor">Where is order 1042?</span>
-          <span className="bubble">It left our warehouse this morning and should arrive on Thursday.</span>
-        </div>
-      </div>
-    </div>
+    <AuthSwitch
+      signedOut={
+        <Link href="/sign-up" className={className}>
+          Build your assistant
+        </Link>
+      }
+      signedIn={
+        <Link href="/dashboard" className={className}>
+          Open your console
+        </Link>
+      }
+    />
   );
 }
 
 function Point({ title, body }: { title: string; body: string }) {
   return (
-    <li style={{ margin: 0 }}>
+    <li>
       <h3>{title}</h3>
       <p>{body}</p>
     </li>
@@ -115,61 +120,21 @@ function Point({ title, body }: { title: string; body: string }) {
 
 function Header() {
   return (
-    <header
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '16px 24px',
-        borderBottom: '1px solid var(--border)',
-        gap: 12,
-      }}
-    >
-      <Link href="/" style={{ fontWeight: 700, fontSize: 18, color: 'inherit' }}>
-        aivoy
-      </Link>
-      <nav style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14 }}>
-        <Link href="/docs" className="header-link">Docs</Link>
-        <a
-          href="https://www.npmjs.com/package/aivoy"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="aivoy on npm"
-          className="header-icon-link"
-          title="npm"
-        >
-          <NpmIcon />
-        </a>
-        <a
-          href="https://github.com/007aneesh/aivoy"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="aivoy on GitHub"
-          className="header-icon-link"
-          title="GitHub"
-        >
-          <GitHubIcon />
-        </a>
-        <AuthSwitch
-          signedOut={<>
-          <Link href="/sign-in" className="header-link">Sign in</Link>
-        </>}
-          signedIn={<>
-          <Link href="/dashboard" style={{ color: 'var(--accent)', fontWeight: 500, padding: '6px 10px' }}>
-            Console
-          </Link>
-        </>}
-        />
-      </nav>
+    <header className="site-header">
+      <div>
+        <Brand />
+        <nav aria-label="Site">
+          <Link href="/docs" className="header-link">Docs</Link>
+          <a href="https://github.com/007aneesh/aivoy" className="header-icon-link" aria-label="aivoy on GitHub">
+            <GitHubIcon />
+          </a>
+          <AuthSwitch
+            signedOut={<Link href="/sign-in" className="btn btn-secondary">Sign in</Link>}
+            signedIn={<Link href="/dashboard" className="btn btn-secondary">Console</Link>}
+          />
+        </nav>
+      </div>
     </header>
-  );
-}
-
-function NpmIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M0 7.334v8h6.666v1.332H12v-1.332h12v-8H0zm6.666 6.664H5.334v-4H3.999v4H1.335V8.667h5.331v5.331zm4-5.331h5.334v5.333h-2.667v-4h-1.333v4h-1.334v-5.333zm12 5.331h-2.667v-4h-1.333v4h-2.667V8.667h6.667v5.331z"/>
-    </svg>
   );
 }
 
@@ -183,14 +148,9 @@ function GitHubIcon() {
 
 function Faq({ q, a }: { q: string; a: React.ReactNode }) {
   return (
-    <details
-      style={{
-        borderBottom: '1px solid var(--border)',
-        padding: '14px 0',
-      }}
-    >
-      <summary style={{ cursor: 'pointer', fontWeight: 500 }}>{q}</summary>
-      <div style={{ color: 'var(--muted)', marginTop: 8, fontSize: 14 }}>{a}</div>
+    <details className="faq">
+      <summary>{q}</summary>
+      <div>{a}</div>
     </details>
   );
 }

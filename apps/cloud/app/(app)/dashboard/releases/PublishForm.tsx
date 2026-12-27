@@ -30,7 +30,8 @@ export function PublishForm({ environment, label, disabled }: { environment: 'de
         placeholder="What changed? (optional)"
         aria-label={`Release note for ${label}`}
         disabled={disabled || pending}
-        style={{ flex: 1, minWidth: 180, padding: '6px 8px', fontSize: 13, borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'inherit' }}
+        className="input"
+        style={{ flex: 1, minWidth: 180, width: 'auto' }}
       />
       <Button type="submit" disabled={disabled || pending}>
         {pending ? 'Publishing…' : `Publish draft to ${label}`}

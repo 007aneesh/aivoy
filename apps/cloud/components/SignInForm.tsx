@@ -40,10 +40,10 @@ export function SignInForm({ mode, providers, password, next, errorCode }: SignI
 
   const other = `${signingUp ? '/sign-in' : '/sign-up'}?next=${encodeURIComponent(next)}`;
   return (
-    <div className="card" style={{ maxWidth: 380, width: '100%', padding: 24, display: 'grid', gap: 16 }}>
-      <h1 style={{ fontSize: 20, margin: 0 }}>{signingUp ? 'Create your aivoy account' : 'Sign in to aivoy'}</h1>
+    <div className="stack">
+      <h1>{signingUp ? 'Create your aivoy account' : 'Sign in to aivoy'}</h1>
       {error && (
-        <p role="alert" style={{ color: 'var(--danger)', fontSize: 13, margin: 0 }}>
+        <p role="alert" className="field-error" style={{ margin: 0 }}>
           {error}
         </p>
       )}
@@ -53,7 +53,7 @@ export function SignInForm({ mode, providers, password, next, errorCode }: SignI
         </Button>
       ))}
       {password && (
-        <form onSubmit={submit} style={{ display: 'grid', gap: 12 }}>
+        <form onSubmit={submit} className="stack">
           {signingUp && (
             <label className="field">
               <span className="field-label">Name</span>

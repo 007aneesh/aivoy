@@ -9,7 +9,7 @@ Needs Node 22.12+, pnpm 9 and Docker (or your own Postgres 16 with pgvector).
 ```bash
 pnpm install
 pnpm aivoy init     # writes .env with a new master key
-pnpm aivoy dev      # Postgres, migrations, console on :3030, widget in watch mode
+pnpm aivoy dev      # Postgres, migrations, console on :3030, chat runtime on :3040, worker, widget in watch mode
 ```
 
 `pnpm aivoy doctor` explains what is missing when something does not start.
@@ -18,14 +18,17 @@ pnpm aivoy dev      # Postgres, migrations, console on :3030, widget in watch mo
 
 | Path | What |
 |---|---|
-| `apps/cloud` | Next.js console and the public embed API |
+| `apps/cloud` | Next.js console, landing page and docs. Serves the widget. |
+| `apps/runtime` | The chat service: v2 API and v1 compatibility |
+| `apps/worker` | Background jobs: documents and website crawls |
 | `apps/cli` | The `aivoy` CLI |
-| `packages/aivoy` | The embeddable widget, published to npm |
-| `packages/config` | Typed configuration, loaded and validated once per process |
-| `packages/container` | Composition root and service lifecycle |
+| `packages/aivoy` | The widget, published to npm |
+| `packages/runtime-core`, `packages/llm`, `packages/knowledge` | Answering, model providers, search in documents |
 | `packages/db` | Drizzle schema, migrations and the database factory |
-| `packages/observability` | Structured logger and OpenTelemetry setup |
-| `docs/architecture` | The v2 design and decision records |
+
+The [README](README.md#repository) lists every package.
+
+The docs that customers read are in `apps/cloud/app/docs`. Update them in the same pull request as the behavior they describe.
 
 Read [docs/architecture/v2.md](docs/architecture/v2.md) before larger changes. Significant decisions get an ADR in [docs/architecture/adr](docs/architecture/adr/README.md).
 

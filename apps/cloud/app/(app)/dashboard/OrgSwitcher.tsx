@@ -39,7 +39,7 @@ export function OrgSwitcher({ organizations, activeId }: { organizations: Org[];
             if (!res.ok) setError(res.error);
           });
         }}
-        style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'inherit', fontSize: 13 }}
+        className="select"
       >
         {organizations.map((o) => (
           <option key={o.id} value={o.id}>
@@ -66,7 +66,8 @@ export function OrgSwitcher({ organizations, activeId }: { organizations: Org[];
             maxLength={80}
             placeholder="Organization name"
             aria-label="New organization name"
-            style={{ flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 12, borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'inherit' }}
+            className="input"
+            style={{ flex: 1, minWidth: 0 }}
           />
           <button type="submit" className="btn btn-primary btn-sm" disabled={pending}>
             Create

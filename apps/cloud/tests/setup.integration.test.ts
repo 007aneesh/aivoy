@@ -29,6 +29,8 @@ describe('siteOrigins', () => {
 
 it('writes the snippet for the console’s own address', () => {
   expect(embedSnippet('https://chat.example/', 'pk_1')).toContain('src="https://chat.example/embed/loader.js"');
+  // Visitors see sources only with v2.
+  expect(embedSnippet('https://chat.example/', 'pk_1')).toContain('data-protocol="v2"');
 });
 
 describe.skipIf(!TEST_DATABASE_URL)('guided setup', () => {

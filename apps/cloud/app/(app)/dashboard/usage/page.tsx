@@ -17,17 +17,10 @@ export default async function UsagePage() {
     <div>
       <PageHeader
         title="Usage"
-        description="Per-key message volume, token spend, and tool-call counts."
+        description="Messages, tokens and tool calls, by key."
       />
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: 12,
-          marginBottom: 32,
-        }}
-      >
+      <dl className="stat-grid" style={{ marginBottom: 32 }}>
         <SummaryCard label="Messages this month" value={summary.thisMonth.messages.toLocaleString()} />
         <SummaryCard
           label="Input tokens"
@@ -42,9 +35,9 @@ export default async function UsagePage() {
         <SummaryCard
           label="Tool calls"
           value={summary.thisMonth.toolCalls.toLocaleString()}
-          hint="Webhook hits (deduped)"
+          hint="Calls to your webhooks"
         />
-      </div>
+      </dl>
 
       <Section title="Last 30 days">
         <UsageChart data={summary.last30Days.series} />
@@ -54,76 +47,76 @@ export default async function UsagePage() {
         {perToken.length === 0 ? (
           <Empty>No keys yet.</Empty>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <div className="table-scroll"><table className="table">
             <thead>
-              <tr style={{ background: 'var(--accent-soft)', textAlign: 'left' }}>
-                <Th>Token</Th>
-                <Th>Status</Th>
-                <Th>Messages</Th>
-                <Th>Cap</Th>
-                <Th>Last used</Th>
+              <tr>
+                <th>Key</th>
+                <th>Status</th>
+                <th>Messages</th>
+                <th>Cap</th>
+                <th>Last used</th>
               </tr>
             </thead>
             <tbody>
               {perToken.map((t) => (
-                <tr key={t.tokenId} style={{ borderTop: '1px solid var(--border)' }}>
-                  <Td>
+                <tr key={t.tokenId}>
+                  <td>
                     <strong>{t.label}</strong>{' '}
                     <code style={{ color: 'var(--muted)', fontSize: 11 }}>
                       …{t.publicTokenSuffix}
                     </code>
-                  </Td>
-                  <Td>
+                  </td>
+                  <td>
                     {t.revoked ? <Badge tone="bad">revoked</Badge> : <Badge tone="good">active</Badge>}
-                  </Td>
-                  <Td>{t.thisMonth.toLocaleString()}</Td>
-                  <Td>
+                  </td>
+                  <td>{t.thisMonth.toLocaleString()}</td>
+                  <td>
                     {t.cap == null ? (
-                      <span style={{ color: 'var(--muted)' }}>—</span>
+                      <span className="muted">No cap</span>
                     ) : (
                       <CapBar used={t.thisMonth} cap={t.cap} />
                     )}
-                  </Td>
-                  <Td style={{ color: 'var(--muted)', fontSize: 11 }}>
+                  </td>
+                  <td style={{ color: 'var(--muted)', fontSize: 11 }}>
                     {t.lastUsedAt ? timeAgo(t.lastUsedAt) : 'never'}
-                  </Td>
+                  </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Section>
 
       <Section title="Recent events">
         {recent.length === 0 ? (
-          <Empty>No traffic yet — go say hi in the Playground.</Empty>
+          <Empty>No messages yet. Send one in the Playground.</Empty>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <div className="table-scroll"><table className="table">
             <thead>
-              <tr style={{ background: 'var(--accent-soft)', textAlign: 'left' }}>
-                <Th>When</Th>
-                <Th>Token</Th>
-                <Th>Model</Th>
-                <Th>Tokens</Th>
-                <Th>Tool calls</Th>
+              <tr>
+                <th>When</th>
+                <th>Key</th>
+                <th>Model</th>
+                <th>Tokens</th>
+                <th>Tool calls</th>
               </tr>
             </thead>
             <tbody>
               {recent.map((e) => (
-                <tr key={e.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <Td style={{ color: 'var(--muted)' }}>{timeAgo(e.createdAt)}</Td>
-                  <Td>{e.tokenLabel}</Td>
-                  <Td>
+                <tr key={e.id}>
+                  <td style={{ color: 'var(--muted)' }}>{timeAgo(e.createdAt)}</td>
+                  <td>{e.tokenLabel}</td>
+                  <td>
                     <code style={{ fontSize: 11 }}>{e.model}</code>
-                  </Td>
-                  <Td>
+                  </td>
+                  <td>
                     {e.inputTokens.toLocaleString()} in / {e.outputTokens.toLocaleString()} out
-                  </Td>
-                  <Td>{e.toolCallCount}</Td>
+                  </td>
+                  <td>{e.toolCallCount}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Section>
     </div>
@@ -140,26 +133,17 @@ function SummaryCard({
   hint?: string;
 }) {
   return (
-    <div
-      style={{
-        border: '1px solid var(--border)',
-        borderRadius: 10,
-        padding: 14,
-        background: 'var(--bg)',
-      }}
-    >
-      <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-        {label}
-      </div>
-      <div style={{ fontSize: 24, fontWeight: 600, marginTop: 4 }}>{value}</div>
-      {hint && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{hint}</div>}
+    <div className="card">
+      <dt className="text-sm muted">{label}</dt>
+      <dd>{value}</dd>
+      {hint && <span className="text-xs muted">{hint}</span>}
     </div>
   );
 }
 
 function CapBar({ used, cap }: { used: number; cap: number }) {
   const pct = Math.min(100, (used / cap) * 100);
-  const tone = pct >= 100 ? '#dc2626' : pct >= 80 ? '#d97706' : 'var(--accent)';
+  const tone = pct >= 100 ? 'var(--danger)' : pct >= 80 ? 'var(--warning)' : 'var(--accent)';
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 140 }}>
       <div
@@ -185,18 +169,6 @@ function CapBar({ used, cap }: { used: number; cap: number }) {
       </span>
     </div>
   );
-}
-
-function Th({ children }: { children: React.ReactNode }) {
-  return (
-    <th style={{ padding: '8px 12px', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-      {children}
-    </th>
-  );
-}
-
-function Td({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
-  return <td style={{ padding: '10px 12px', verticalAlign: 'middle', ...style }}>{children}</td>;
 }
 
 function timeAgo(iso: string): string {

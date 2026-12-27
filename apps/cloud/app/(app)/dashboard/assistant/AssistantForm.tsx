@@ -23,14 +23,14 @@ export interface AssistantFormProps {
   collections: { id: string; name: string; documents: number }[];
 }
 
-const PRESET_ACCENTS = ['#6d28d9', '#2563eb', '#059669', '#dc2626', '#d97706', '#0f172a'];
+const PRESET_ACCENTS = ['#1f3dff', '#6d28d9', '#059669', '#dc2626', '#d97706', '#0f172a'];
 
 export function AssistantForm({ initial, providers, usedProviderId, collections }: AssistantFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
 
-  const themeAccent = (initial?.theme?.['accent'] as string | undefined) ?? '#6d28d9';
+  const themeAccent = (initial?.theme?.['accent'] as string | undefined) ?? '#1f3dff';
   const themeMode = (initial?.theme?.['mode'] as string | undefined) ?? 'auto';
   const themePosition = (initial?.theme?.['position'] as string | undefined) ?? 'bottom-right';
 
@@ -162,7 +162,7 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
               name="themeAccent"
               value={accent}
               onChange={(e) => setAccent(e.target.value)}
-              placeholder="#6d28d9"
+              placeholder="#1f3dff"
               pattern="^#[0-9a-fA-F]{6}$"
             />
           </div>

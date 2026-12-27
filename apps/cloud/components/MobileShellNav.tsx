@@ -1,15 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import { Brand } from './Brand';
 
 export function MobileShellNav({
   brandHref = '/',
-  brandLabel,
+  suffix,
   children,
 }: {
   brandHref?: string;
-  brandLabel: string;
+  suffix?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -30,10 +30,7 @@ export function MobileShellNav({
   return (
     <>
       <header className="docs-topbar">
-        <Link href={brandHref} className="docs-topbar-brand" onClick={() => setOpen(false)}>
-          <span className="brand-badge">a</span>
-          {brandLabel}
-        </Link>
+        <Brand href={brandHref} suffix={suffix} />
         <button
           type="button"
           className="docs-topbar-toggle"

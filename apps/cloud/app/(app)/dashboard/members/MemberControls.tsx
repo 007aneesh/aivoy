@@ -37,7 +37,8 @@ export function RoleSelect({ userId, role, roles, disabled }: { userId: string; 
             }
           });
         }}
-        style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'inherit', fontSize: 13 }}
+        className="select"
+        style={{ width: 'auto', maxWidth: '100%' }}
       >
         {roles.map((r) => (
           <option key={r} value={r} title={ROLE_HELP[r]}>
@@ -69,7 +70,7 @@ export function InviteForm({ roles }: { roles: readonly string[] }) {
           }))}
       >
         <label htmlFor="invite-role" className="text-sm">Role</label>
-        <select id="invite-role" name="role" defaultValue="editor" style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'inherit', fontSize: 13 }}>
+        <select id="invite-role" name="role" defaultValue="editor" className="select" style={{ width: 'auto', maxWidth: '100%' }}>
           {roles.map((r) => (
             <option key={r} value={r}>
               {r}: {ROLE_HELP[r]}

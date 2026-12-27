@@ -2,7 +2,13 @@
 
 Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon. Both need Postgres 14+ with pgvector 0.8 or later (16 recommended).
 
-Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs three processes from the same image: `console`, `runtime` and, since M5a, `worker`, which ingests knowledge. The console's `/embed/*` chat routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502. The console itself answers `/embed/v1/config`, so the chat button shows while the runtime starts. Without a worker, uploads and crawls wait; chat is unaffected.
+A deployment runs three processes from the same image:
+
+- `console`: the website, console, docs and chat script. It forwards chat under `/embed/*` to the runtime, so your customers' embeds need only its address. Without a runtime, chat answers 502, but the chat button still shows.
+- `runtime`: answers chats ([why it is separate](./docs/architecture/adr/0001-runtime-as-separate-service.md)).
+- `worker`: reads documents and websites. Without it, uploads and crawls wait; chat is unaffected.
+
+The [docs](https://aivoy.vercel.app/docs/self-hosting) have a shorter introduction.
 
 ## Configuration
 

@@ -14,36 +14,15 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section style={{ marginBottom: 32 }}>
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          marginBottom: 12,
-          gap: 16,
-        }}
-      >
+    <section className="section">
+      <header>
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>{title}</h2>
-          {description && (
-            <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: 13 }}>
-              {description}
-            </p>
-          )}
+          <h2>{title}</h2>
+          {description && <p>{description}</p>}
         </div>
         {action}
       </header>
-      <div
-        style={{
-          border: '1px solid var(--border)',
-          borderRadius: 10,
-          background: 'var(--bg-elevated)',
-          overflow: 'hidden',
-        }}
-      >
-        {children}
-      </div>
+      <div className="section-body">{children}</div>
     </section>
   );
 }
@@ -58,20 +37,10 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <header
-      style={{
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'space-between',
-        marginBottom: 24,
-        gap: 16,
-      }}
-    >
+    <header className="page-header">
       <div>
-        <h1 style={{ margin: 0, fontSize: 28 }}>{title}</h1>
-        {description && (
-          <p style={{ margin: '4px 0 0', color: 'var(--muted)' }}>{description}</p>
-        )}
+        <h1>{title}</h1>
+        {description && <p>{description}</p>}
       </div>
       {action}
     </header>
@@ -186,10 +155,11 @@ export function Code({ children, block }: { children: string; block?: boolean })
   return (
     <code
       style={{
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontFamily: 'var(--font-mono)',
         fontSize: 12,
-        background: 'var(--accent-soft)',
-        color: 'var(--accent)',
+        background: 'var(--bg-subtle)',
+        color: 'var(--fg)',
+        border: '1px solid var(--border)',
         padding: block ? 12 : '2px 6px',
         borderRadius: block ? 8 : 4,
         display: block ? 'block' : 'inline',
@@ -224,24 +194,6 @@ export function CopyButton({ text, label = 'Copy', variant = 'secondary' }: { te
 }
 
 export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'good' | 'bad' }) {
-  const tones = {
-    neutral: { bg: 'var(--accent-soft)', fg: 'var(--accent)' },
-    good: { bg: 'var(--success-soft)', fg: 'var(--success)' },
-    bad: { bg: 'var(--danger-soft)', fg: 'var(--danger)' },
-  };
-  const t = tones[tone];
-  return (
-    <span
-      style={{
-        background: t.bg,
-        color: t.fg,
-        fontSize: 11,
-        padding: '2px 8px',
-        borderRadius: 999,
-        fontWeight: 500,
-      }}
-    >
-      {children}
-    </span>
-  );
+  const kind = { neutral: '', good: 'pill-success', bad: 'pill-danger' }[tone];
+  return <span className={`pill ${kind}`}>{children}</span>;
 }
