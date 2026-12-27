@@ -19,9 +19,8 @@ import {
 
 /**
  * An organization owns assistants, credentials, keys and members. v1 called
- * these tenants. `legacy_clerk_org_id` links an organization created in v1 to
- * its Clerk org (or `personal_<userId>`), so the Clerk adapter can bridge
- * members on first visit.
+ * these tenants. The `legacy_clerk_*` columns say which Clerk organization or
+ * person owned one that came from v1. No code reads them.
  */
 export const organizations = pgTable(
   'organizations',

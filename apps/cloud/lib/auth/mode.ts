@@ -9,11 +9,6 @@ export function devAuthEnabled(): boolean {
   return process.env.NODE_ENV !== 'production' && process.env.AIVOY_AUTH_PROVIDER === 'dev';
 }
 
-/** True when aivoy's own sign-in (`@aivoy/auth`) is active. */
-export function ownAuthEnabled(): boolean {
-  return process.env.AIVOY_AUTH_PROVIDER === 'aivoy';
-}
-
 const SESSION_COOKIES = ['__Secure-aivoy.session_token', 'aivoy.session_token'];
 
 /**

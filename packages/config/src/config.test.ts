@@ -10,21 +10,18 @@ const fullEnv = {
   NODE_ENV: 'production',
   DATABASE_URL: 'postgres://aivoy:dbpass@db.example.com:5432/aivoy',
   AIVOY_MASTER_KEY: KEY,
-  CLERK_SECRET_KEY: 'sk_test_x',
-  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_x',
   NEXT_PUBLIC_APP_URL: 'https://aivoy.example.com',
 };
 
 describe("aivoy's own sign-in", () => {
-  const { CLERK_SECRET_KEY: _s, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: _p, ...rest } = fullEnv;
   const load = (env: Record<string, string>) => {
-    const { auth } = loadConfig({ env: { ...rest, AIVOY_AUTH_PROVIDER: 'aivoy', ...env } });
+    const { auth } = loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'aivoy', ...env } });
     if (auth.provider !== 'aivoy') throw new Error('wrong provider');
     return auth;
   };
   const github = { AIVOY_GITHUB_CLIENT_ID: 'id', AIVOY_GITHUB_CLIENT_SECRET: 'gh-secret-value' };
 
-  it('needs no Clerk keys, and uses passwords only until GitHub or Google is set up', () => {
+  it('is the default, and uses passwords only until GitHub or Google is set up', () => {
     expect(passwordSignIn(load({}))).toBe(true);
     expect(load({}).signUp).toBe('open');
     expect(passwordSignIn(load(github))).toBe(false);
@@ -43,7 +40,7 @@ describe("aivoy's own sign-in", () => {
   });
 
   it('keeps client secrets out of the startup log', () => {
-    expect(describeConfig(loadConfig({ env: { ...rest, AIVOY_AUTH_PROVIDER: 'aivoy', ...github } })).join('\n')).not.toContain('gh-secret-value');
+    expect(describeConfig(loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'aivoy', ...github } })).join('\n')).not.toContain('gh-secret-value');
   });
 });
 
@@ -76,7 +73,7 @@ describe('loadConfig', () => {
     const issues = (err as ConfigError).issues.join('\n');
     expect(issues).toContain('DATABASE_URL is required');
     expect(issues).toContain('AIVOY_MASTER_KEY is required');
-    expect(issues).toContain('CLERK_SECRET_KEY is required');
+    expect(issues).toContain('NEXT_PUBLIC_APP_URL is required');
     expect(issues).toContain('NEXT_PUBLIC_APP_URL is required');
   });
 
@@ -92,13 +89,12 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ env: { ...fullEnv, AIVOY_MASTER_KEYS_PREVIOUS: `${prev},short` } })).toThrow(/AIVOY_MASTER_KEYS_PREVIOUS/);
   });
 
-  it('allows the dev auth provider without Clerk keys outside production only', () => {
-    const { CLERK_SECRET_KEY: _s, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: _p, ...noClerk } = fullEnv;
-    const dev = loadConfig({ env: { ...noClerk, NODE_ENV: 'development', AIVOY_AUTH_PROVIDER: 'dev' } });
+  it('allows the dev auth provider outside production only, and says that Clerk is gone', () => {
+    const dev = loadConfig({ env: { ...fullEnv, NODE_ENV: 'development', AIVOY_AUTH_PROVIDER: 'dev' } });
     expect(dev.auth.provider).toBe('dev');
-    expect(() => loadConfig({ env: { ...noClerk, AIVOY_AUTH_PROVIDER: 'dev' } })).toThrow(/refused when NODE_ENV=production/);
-    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'okta' } })).toThrow(/must be 'aivoy', 'clerk' or 'dev'/);
-    expect(loadConfig({ env: fullEnv }).auth.provider).toBe('clerk');
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'dev' } })).toThrow(/refused when NODE_ENV=production/);
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'clerk' } })).toThrow(/Clerk is no longer supported/);
+    expect(loadConfig({ env: fullEnv }).auth.provider).toBe('aivoy');
   });
 
   it('rejects non-postgres database URLs', () => {

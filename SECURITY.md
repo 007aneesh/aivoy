@@ -14,4 +14,4 @@ Security fixes go into the latest release of the `aivoy` npm package and the `ma
 
 ## Scope
 
-In scope: this repository's code, the published `aivoy` package and the Docker image built from this repository. Out of scope: third-party services aivoy connects to (LLM providers, Clerk, hosting platforms) and deployments you do not operate.
+In scope: this repository's code, the published `aivoy` package and the Docker image built from this repository. Out of scope: third-party services aivoy connects to (LLM providers, GitHub and Google sign-in, hosting platforms) and deployments you do not operate.

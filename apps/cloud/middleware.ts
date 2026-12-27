@@ -1,13 +1,12 @@
-import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
-import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
-import { devAuthEnabled, hasSessionCookie, ownAuthEnabled } from './lib/auth/mode';
+import { NextResponse, type NextRequest } from 'next/server';
+import { devAuthEnabled, hasSessionCookie } from './lib/auth/mode';
 
-const isProtectedRoute = createRouteMatcher(['/dashboard(.*)', '/invite(.*)']);
+const isProtectedRoute = (req: NextRequest) => /^\/(dashboard|invite)/.test(req.nextUrl.pathname);
 
 // The public embed API authenticates with a publishable key or a session
-// token, so it never reaches Clerk, which throws on tokens it cannot decode.
+// token, so sign-in never sees it.
 // OPTIONS is answered here so cross-origin preflights cost nothing.
-const isPublicEmbedRoute = createRouteMatcher(['/embed/(.*)']);
+const isPublicEmbedRoute = (req: NextRequest) => req.nextUrl.pathname.startsWith('/embed/');
 
 function corsHeaders(origin: string | null): Record<string, string> {
   // Per-key origin allow-listing happens in the route handler; the middleware
@@ -26,18 +25,11 @@ function embed(req: NextRequest): NextResponse {
   return NextResponse.next();
 }
 
-const withClerk = clerkMiddleware(async (auth, req) => {
-  if (isProtectedRoute(req)) await auth.protect();
-});
-
-/** `AIVOY_AUTH_PROVIDER=dev` skips Clerk so the console runs without a Clerk account. See lib/auth/mode.ts. */
-const devAuth = devAuthEnabled();
-
 /** Same value as INVITE_COOKIE in `@aivoy/auth`, which would pull a database driver into the edge bundle. */
 const INVITE_COOKIE = 'aivoy_invite';
 
 /** Sends visitors without a session to sign in. Pages and actions check the session itself (`requireSession`). */
-function withOwnAuth(req: NextRequest): NextResponse {
+function requireSignIn(req: NextRequest): NextResponse {
   if (!isProtectedRoute(req) || hasSessionCookie(req.cookies)) return NextResponse.next();
   const { pathname, search } = req.nextUrl;
   const signIn = new URL('/sign-in', req.url);
@@ -49,11 +41,10 @@ function withOwnAuth(req: NextRequest): NextResponse {
   return res;
 }
 
-export default function middleware(req: NextRequest, event: NextFetchEvent) {
+export default function middleware(req: NextRequest) {
   if (isPublicEmbedRoute(req)) return embed(req);
-  if (devAuth) return NextResponse.next();
-  if (ownAuthEnabled()) return withOwnAuth(req);
-  return withClerk(req, event);
+  if (devAuthEnabled()) return NextResponse.next();
+  return requireSignIn(req);
 }
 
 export const config = {

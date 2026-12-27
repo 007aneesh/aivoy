@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import { passwordSignIn } from '@aivoy/config';
 import { PageHeader, Section } from '@/components/ui';
-import { ownAuthEnabled } from '@/lib/auth/mode';
+import { devAuthEnabled } from '@/lib/auth/mode';
 import { ownAuthConfig } from '@/lib/auth/own';
 import { requireSession } from '@/lib/auth/session';
 import { ChangePassword, SignOutButtons } from './AccountControls';
@@ -9,7 +9,7 @@ import { ChangePassword, SignOutButtons } from './AccountControls';
 export const dynamic = 'force-dynamic';
 
 export default async function AccountPage() {
-  if (!ownAuthEnabled()) notFound();
+  if (devAuthEnabled()) notFound();
   const { user } = await requireSession();
   return (
     <div>

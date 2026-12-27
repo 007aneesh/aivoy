@@ -7,7 +7,8 @@ What `pnpm audit --prod` still reports, and why each one is acceptable for now. 
 | Package | What we did |
 |---|---|
 | `next`, `sharp` | Upgraded |
-| `js-cookie`, `postcss` (inside Next.js) | Overridden in `package.json` and `pnpm-workspace.yaml`, because their parents pin old versions. Remove the overrides once Clerk and Next.js move |
+| `postcss` (inside Next.js) | Overridden in `package.json` and `pnpm-workspace.yaml`, because Next.js pins an old version. Remove the override once it moves |
+| `js-cookie` | Gone with Clerk, which brought it |
 | `semver` | Upgraded |
 
 ## Still reported
@@ -21,4 +22,4 @@ What `pnpm audit --prod` still reports, and why each one is acceptable for now. 
 | `parse5` ([GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)) | high | No. It needs lone surrogates, which `TextDecoder` replaces before parsing. If it did happen, it would end only that page's thread | A `cheerio` release that uses parse5 8 |
 | `css-what` | moderate | No. It concerns selectors from users; ours are constants | Same `cheerio` release |
 | `drizzle-orm` ([GHSA-gpj5-g38j-94v9](https://github.com/advisories/GHSA-gpj5-g38j-94v9)) | high | No. It concerns table, column and alias names from users; ours are constants. Never pass input to `sql.identifier()`, `sql.raw()` or `.as()` | drizzle-orm 0.45 |
-| `zod` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)) | high | Not in practice. Chat requests are limited to 1 MB (v1) and 64 KB (v2). A 1 MB list of 500,000 wrong values took 0.2 seconds | zod 4 |
+| `zod` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)) | high | **It did.** A 1 MB list of 500,000 wrong values made a 101 MB answer. Lists in chat requests are now refused on their length first (`boundedArray`) | zod 4 |

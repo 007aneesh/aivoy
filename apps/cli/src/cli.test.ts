@@ -16,7 +16,7 @@ function capture() {
 
 function tempRepo() {
   const root = mkdtempSync(join(tmpdir(), 'aivoy-cli-'));
-  writeFileSync(join(root, '.env.example'), 'DATABASE_URL=postgres://a@localhost:5433/b\nAIVOY_MASTER_KEY=\nCLERK_SECRET_KEY=\n');
+  writeFileSync(join(root, '.env.example'), 'DATABASE_URL=postgres://a@localhost:5433/b\nAIVOY_MASTER_KEY=\nLOG_LEVEL=\n');
   return root;
 }
 
@@ -126,8 +126,6 @@ describe('doctor checks', () => {
     const env = {
       DATABASE_URL: target.toString(),
       AIVOY_MASTER_KEY: KEY,
-      CLERK_SECRET_KEY: 'sk_test_x',
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_x',
       NEXT_PUBLIC_APP_URL: 'http://localhost:3030',
     };
     const checks = await runChecks({ root, env, checkDocker: () => true, probeRuntime: async () => ({ reachable: true, status: 'ok', bus: 'postgres' }) });

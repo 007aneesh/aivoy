@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { AuthRoot } from '@/components/auth';
 import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 
@@ -15,13 +14,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <AuthRoot>
-      <html lang="en">
-        <body>
-          {children}
-          <Analytics />
-        </body>
-      </html>
-    </AuthRoot>
+    <html lang="en">
+      <body>
+        {children}
+        <Analytics />
+      </body>
+    </html>
   );
 }

@@ -51,7 +51,7 @@ export async function upsertUser(db: DbOrTx, identity: Identity): Promise<typeof
 export async function createOrganization(
   db: DbOrTx,
   keys: KeyProvider,
-  input: { name: string; ownerUserId: string; ownerLabel: string; legacyClerkOrgId?: string | null },
+  input: { name: string; ownerUserId: string; ownerLabel: string },
 ): Promise<typeof schema.organizations.$inferSelect> {
   const name = input.name.trim();
   if (!name || name.length > 80) throw new ServiceError('Organization name must be 1 to 80 characters.');
@@ -62,7 +62,7 @@ export async function createOrganization(
   return (db as Db).transaction(async (tx) => {
     const [org] = await tx
       .insert(schema.organizations)
-      .values({ id, name, legacyClerkOrgId: input.legacyClerkOrgId ?? null, ...secret })
+      .values({ id, name, ...secret })
       .returning();
     await tx.insert(schema.environments).values(ENVIRONMENTS.map((e) => ({ organizationId: org!.id, ...e })));
     await tx.insert(schema.assistants).values({ organizationId: org!.id, name: 'Ask Aivoy', updatedBy: input.ownerUserId });

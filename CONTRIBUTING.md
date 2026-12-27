@@ -9,7 +9,6 @@ Needs Node 22.12+, pnpm 9 and Docker (or your own Postgres 16 with pgvector).
 ```bash
 pnpm install
 pnpm aivoy init     # writes .env with a new master key
-# add your Clerk dev keys to .env
 pnpm aivoy dev      # Postgres, migrations, console on :3030, widget in watch mode
 ```
 

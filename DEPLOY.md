@@ -1,6 +1,6 @@
 # Deploying aivoy
 
-Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon and Clerk. Both need Postgres 14+ with pgvector 0.8 or later (16 recommended) and a Clerk instance for console sign-in.
+Two supported paths: the Docker image, which runs anywhere, or Vercel with Neon. Both need Postgres 14+ with pgvector 0.8 or later (16 recommended).
 
 Since v2 M3a, chat runs in a separate **runtime** service ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)). Every deployment runs three processes from the same image: `console`, `runtime` and, since M5a, `worker`, which ingests knowledge. The console's `/embed/*` chat routes forward to the runtime, so existing embeds keep their URLs. Without a runtime they answer 502. The console itself answers `/embed/v1/config`, so the chat button shows while the runtime starts. Without a worker, uploads and crawls wait; chat is unaffected.
 
@@ -13,11 +13,7 @@ Every process reads the same variables. `.env.example` documents each one.
 | `DATABASE_URL` | yes | Pooled connection string. TLS is used automatically for non-local hosts (`DATABASE_SSL=auto`). |
 | `AIVOY_MASTER_KEY` | yes | 32 random bytes, base64: `openssl rand -base64 32`. Wraps the data keys that seal provider API keys. |
 | `AIVOY_MASTER_KEYS_PREVIOUS` | no | Comma-separated old master keys, kept during a rotation. See [Master-key rotation](#master-key-rotation). |
-| `AIVOY_AUTH_PROVIDER` | no | `clerk` (default) or `dev`. `dev` is for local work only; configuration rejects it when `NODE_ENV=production`. |
-| `CLERK_SECRET_KEY` | yes | Clerk dashboard, API keys. |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | yes | Compiled into the browser bundle: a build-time value. |
 | `NEXT_PUBLIC_APP_URL` | yes | Public URL of the console, e.g. `https://aivoy.example.com`. |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL` etc. | no | Defaults: `/sign-in`, `/sign-up`, `/dashboard`. |
 | `LOG_LEVEL` | no | `debug`, `info` (default), `warn`, `error`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | OTLP/HTTP collector. When set, the runtime, worker and console export traces and push metrics every 15 s. Off when unset. |
 | `AIVOY_METRICS_PORT` | no | Runtime and worker. Serves Prometheus metrics at `http://<host>:<port>/metrics`. Off when unset. Keep the port on the private network. |
@@ -29,8 +25,8 @@ Every process reads the same variables. `.env.example` documents each one.
 | `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`, and rate-limit buckets live in Redis instead of an unlogged Postgres table. The console must use the same value: it publishes cache invalidations on the same channel. |
 | `AIVOY_SESSION_MAX_HOURS` | no | How long a chat session can be refreshed after it starts. Default 24. |
 | `AIVOY_TRUST_PROXY` | no | Number of proxies in front of this service that append to `X-Forwarded-For`. The console and the runtime each count their own. Default 0 (1 for a console on Vercel): the header is ignored. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. See [Client addresses](#client-addresses). |
-| `AIVOY_AUTH_PROVIDER` | no | Who signs people in to the console: `clerk` (default), `aivoy` ([aivoy's own sign-in](#sign-in-without-clerk)) or `dev` (local only). |
-| `AIVOY_GITHUB_CLIENT_ID`, `_SECRET`; `AIVOY_GOOGLE_CLIENT_ID`, `_SECRET` | with `aivoy` | Sign-in with GitHub and Google. Set both values of a pair. |
+| `AIVOY_AUTH_PROVIDER` | no | `aivoy` (default) is [aivoy's own sign-in](#sign-in). `dev` signs everyone in as one local user; configuration rejects it when `NODE_ENV=production`. |
+| `AIVOY_GITHUB_CLIENT_ID`, `_SECRET`; `AIVOY_GOOGLE_CLIENT_ID`, `_SECRET` | no | Sign-in with GitHub and Google. Set both values of a pair. |
 | `AIVOY_AUTH_PASSWORD` | no | `true` or `false`. Sign-in with an email address and a password. On by default only without GitHub and Google. |
 | `AIVOY_SIGN_UP`, `AIVOY_SIGN_UP_EMAILS` | no | `open` (default) lets anyone create an account. `invite` needs an invite link, or an address on the comma-separated list, checked by GitHub or Google. |
 | `AIVOY_WEBHOOK_ALLOW_PRIVATE` | no | `true` lets tool webhooks reach private and loopback addresses. Default off. Anyone who can edit tools could then read what the runtime can reach. Set it on the console and the runtime. |
@@ -44,27 +40,26 @@ Every process reads the same variables. `.env.example` documents each one.
 | `AIVOY_CRAWL_ALLOW_PRIVATE` | no | `true` lets the crawler reach private and loopback addresses. Default off. Anyone who can edit knowledge could then read what the worker can reach. Set it on the console and the worker. |
 | `AIVOY_S3_BUCKET`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | no | An S3-compatible bucket for knowledge files, in place of Postgres. Set the same values on the console and the worker. Files stored before stay readable in Postgres. Region defaults to `us-east-1`. |
 
-The runtime and the worker need `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no Clerk keys or `NEXT_PUBLIC_*` values.
+The runtime and the worker need `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no sign-in settings or `NEXT_PUBLIC_*` values.
 
 Configuration is validated when a process starts. A missing or invalid value stops it with every problem listed. Run `aivoy doctor` (or the image's `doctor` role) to check a deployment's configuration and dependencies.
 
-## Sign-in without Clerk
+## Sign-in
 
-Set `AIVOY_AUTH_PROVIDER=aivoy` on the console. Accounts and sessions then live in aivoy's own database, and Clerk's keys are not needed at runtime. The image build still asks for `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` until Clerk is removed.
+Accounts and sessions live in aivoy's own database. **With no settings, anyone who can open the console can create an account with a password.** On a public address, set up GitHub or Google, or limit sign-up to invited people.
 
 - **GitHub:** Settings > Developer settings > OAuth Apps > New. Set the callback URL to `https://YOUR-CONSOLE/api/auth/callback/github`.
 - **Google:** Google Cloud console > APIs & Services > Credentials > Create OAuth client ID, type Web application. Set the redirect URI to `https://YOUR-CONSOLE/api/auth/callback/google`. The consent screen needs only the `email`, `profile` and `openid` scopes. Publish the app, or only its test users can sign in.
 - **Passwords** need neither. aivoy sends no email: if someone forgets theirs, run `pnpm aivoy users reset-password person@example.com` (or the image's `cli` role). It prints a new password once and signs them out everywhere.
 - **Invited people only:** set `AIVOY_SIGN_UP=invite`. For the first account, list your own address in `AIVOY_SIGN_UP_EMAILS` and sign in with GitHub or Google. With passwords, create the first account while sign-up is open, then change it.
 - **Set `AIVOY_TRUST_PROXY`** correctly. Otherwise all visitors share one limit of 20 sign-in attempts a minute.
-- **People who used Clerk** get a new account and do not see their old organizations. Do not switch a console with users yet; moving them comes next ([plan](./docs/architecture/own-sign-in-plan.md)).
+- **Clerk** is no longer supported, and `AIVOY_AUTH_PROVIDER=clerk` stops the console at startup. See [Upgrading from v1](#upgrading-from-v1).
 - **A new `AIVOY_MASTER_KEY`** signs everyone out.
 
 ## Docker
 
 ```bash
 docker build -t aivoy \
-  --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_... \
   --build-arg NEXT_PUBLIC_APP_URL=https://aivoy.example.com .
 
 docker run --rm --env-file .env aivoy migrate                  # apply migrations, then exit
@@ -99,7 +94,7 @@ docker compose --profile app up --build   # Postgres, migrate, runtime, worker, 
 
 On Kubernetes, run `migrate` as a Job (or init container) per release, and `console`, `runtime` and `worker` as separate Deployments, each with `/api/live` as the liveness probe and `/api/health` as the readiness probe.
 
-## Vercel + Neon + Clerk
+## Vercel + Neon
 
 1. Create a Neon database and run migrations against it once:
    ```bash
@@ -148,24 +143,25 @@ To measure another host, set the runtime's number to 6 and send `POST /v2/sessio
 
 ## Beta
 
-A second copy of aivoy for invited testers, next to the live site and sharing nothing with it: its own Neon project, Clerk application, master key, Vercel project and Render service. All of them fit free plans. Both hosts deploy the `beta` branch.
+A second copy of aivoy for invited testers, next to the live site and sharing nothing with it: its own Neon project, sign-in apps, master key, Vercel project and Render service. All of them fit free plans. Both hosts deploy the `beta` branch.
 
 1. **Neon:** create a new project in AWS US East 1 (N. Virginia), near the runtime. If Vercel manages your Neon account, Neon's "New project" button is disabled: use Storage > Create Storage > Neon in Vercel instead, and do not connect the database to a project. Set its compute size to 0.25 CU, minimum and maximum: the free plan's 100 CU-hours then last 400 hours a month. Copy the **direct** connection string (without `-pooler`) and the pooled one.
-2. **Clerk:** create a new application and set its access mode to Invite-only. A development instance allows 100 users.
+2. **Sign-in:** create a GitHub app, a Google app or both for the beta's address, as in [Sign-in](#sign-in).
 3. **Master key:** run `openssl rand -base64 32` and store the result in a password manager. Vercel and Render cannot show it again, and without it every stored provider key is lost.
-4. **Render:** New > Blueprint, this repository, branch `beta`, Blueprint path `deploy/render/beta.yaml`. Enter the direct connection string, the master key and Clerk's publishable key. The first start creates the tables.
+4. **Render:** New > Blueprint, this repository, branch `beta`, Blueprint path `deploy/render/beta.yaml`. Enter the direct connection string and the master key. The first start creates the tables.
 5. **Vercel:** import this repository again as `aivoy-beta`, with root directory `apps/cloud`. Add these for the **Production** environment only, so that previews cannot reach the beta's database:
 
    | Variable | Value |
    |---|---|
    | `DATABASE_URL` | The pooled connection string |
    | `AIVOY_MASTER_KEY` | The same key as on Render |
-   | `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | From the new Clerk application |
+   | `AIVOY_GITHUB_CLIENT_ID`, `_SECRET`; `AIVOY_GOOGLE_CLIENT_ID`, `_SECRET` | From the sign-in apps |
+   | `AIVOY_SIGN_UP`, `AIVOY_SIGN_UP_EMAILS` | `invite`, and your own address |
    | `NEXT_PUBLIC_APP_URL` | The project's address, such as `https://aivoy-beta.vercel.app` |
    | `AIVOY_RUNTIME_URL` | The Render service's address |
 
    Then set the production branch to `beta` and deploy that branch. The import itself deploys `main`, which is v1 and does not work on this database.
-6. Run the [smoke test](#smoke-test-after-deploy), then invite testers in Clerk.
+6. Run the [smoke test](#smoke-test-after-deploy), then send testers invite links from the Members page.
 
 - **To update it,** merge into `beta`. Start the Render deploy by hand first: it applies the migrations that the console needs. Then promote or redeploy on Vercel if its build finished earlier.
 - **It stops for the rest of the month** when Neon's 400 hours or Render's 750 (shared with staging) are used up. The runtime keeps the database awake, and both sleep after about 15 minutes without visitors.
@@ -307,9 +303,17 @@ To undo: drop the `kb_*` tables and the `pgboss` schema (the migration's header 
 
 Migration `0005_v2_organizations` converts v1 data in place when `aivoy migrate` runs:
 
-- Tenants become organizations. Personal tenants get their Clerk user as owner. Members of Clerk team organizations are added on their next sign-in: `org:admin` becomes admin, any other role becomes editor, and the first admin becomes owner.
+- Tenants become organizations. **Nobody can open them at first:** v1's people signed in with Clerk, which v2 does not use. They create a new account, and you add them with the statement below.
 - Each organization gets Development and Production environments. The current assistant, model and enabled tools become version 1, live in both, so chat keeps answering exactly as before.
 - Existing tokens serve Production.
+
+To give someone their v1 organization back, let them sign up. **Check that the address is really theirs**, then run this with their address and the organization's id:
+
+```sql
+INSERT INTO memberships (organization_id, user_id, role)
+SELECT 'ORGANIZATION-ID', id, 'owner' FROM users
+WHERE auth_provider = 'aivoy' AND email = 'person@example.com';
+```
 
 v1 credentials stay readable with the same master key. Run `pnpm aivoy secrets rewrap` afterwards to convert them to envelopes. `aivoy doctor` warns until you do.
 
@@ -319,9 +323,9 @@ v1 credentials stay readable with the same master key. Run `pnpm aivoy secrets r
 
 Migration 0005 renames v1's tables, so v1 cannot run on an upgraded database: every request fails with `relation "integration_tokens" does not exist`. Upgrade a copy and leave the original alone.
 
-1. In Neon, create a branch from production. This copy becomes the v2 database.
-2. Start the runtime on the copy, with its direct connection string. It applies the migrations.
-3. In Vercel, set the Production values of `DATABASE_URL`, `AIVOY_MASTER_KEY` and `AIVOY_RUNTIME_URL` for v2. The running v1 deployment keeps the values it was built with.
+1. In Neon, create a branch from production. This copy becomes the v2 database. If you do not need v1's data, create a new, empty database instead, with a new master key.
+2. Start the runtime on it, with its direct connection string. It applies the migrations.
+3. In Vercel, set the Production values of `DATABASE_URL`, `AIVOY_MASTER_KEY` and `AIVOY_RUNTIME_URL` for v2, and add the [sign-in](#sign-in) settings. Leave the Clerk keys in place: going back to v1 needs them. The running v1 deployment keeps the values it was built with.
 4. Merge the whole stack into `main` in **one** merge. Change the base of the last PR to `main` and merge only that one. Vercel's Hobby plan can only go back to the deployment before the current one, so a second production deployment removes the way back to v1.
 5. Run the [smoke test](#smoke-test-after-deploy).
 
@@ -334,7 +338,6 @@ We rehearsed this on local databases with both versions: v1 worked before, faile
 ## Cost notes
 
 - Neon: the free tier (0.5 GB) holds until `usage_events` passes roughly 5M rows. Prune old events or upgrade.
-- Clerk: free up to 10k MAU.
 
 ## Publishing the npm package
 

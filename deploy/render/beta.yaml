@@ -23,9 +23,6 @@ projects:
               # A new key, the same as on the Vercel project.
               - key: AIVOY_MASTER_KEY
                 sync: false
-              # The image build needs it for the console, which this service does not run.
-              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-                sync: false
               - key: PORT
                 value: '3040'
               - key: AIVOY_RUNTIME_PORT

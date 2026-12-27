@@ -48,8 +48,6 @@ export function envToRaw(env: Env): Record<string, unknown> {
     },
     auth: {
       provider: v('AIVOY_AUTH_PROVIDER'),
-      clerkSecretKey: v('CLERK_SECRET_KEY'),
-      clerkPublishableKey: v('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'),
       github: oauth('GITHUB'),
       google: oauth('GOOGLE'),
       password: v('AIVOY_AUTH_PASSWORD'),

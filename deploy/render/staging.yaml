@@ -25,9 +25,6 @@ projects:
               # The key that sealed the credentials in the copied database.
               - key: AIVOY_MASTER_KEY
                 sync: false
-              # The image build needs it for the console, whichever role runs.
-              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-                sync: false
               - key: PORT
                 value: '3040'
               - key: AIVOY_RUNTIME_PORT
@@ -50,10 +47,6 @@ projects:
                 fromService: { type: web, name: aivoy-staging-runtime, envVarKey: DATABASE_URL }
               - key: AIVOY_MASTER_KEY
                 fromService: { type: web, name: aivoy-staging-runtime, envVarKey: AIVOY_MASTER_KEY }
-              - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-                fromService: { type: web, name: aivoy-staging-runtime, envVarKey: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }
-              - key: CLERK_SECRET_KEY
-                sync: false
               - key: PORT
                 value: '3030'
               - key: AIVOY_TRUST_PROXY

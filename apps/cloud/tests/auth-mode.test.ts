@@ -8,7 +8,7 @@ describe('devAuthEnabled', () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('AIVOY_AUTH_PROVIDER', 'dev');
     expect(devAuthEnabled()).toBe(true);
-    vi.stubEnv('AIVOY_AUTH_PROVIDER', 'clerk');
+    vi.stubEnv('AIVOY_AUTH_PROVIDER', 'aivoy');
     expect(devAuthEnabled()).toBe(false);
   });
 

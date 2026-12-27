@@ -2,7 +2,7 @@
 import { schema, type Database } from '@aivoy/db';
 import { LocalKeyProvider } from '@aivoy/secrets';
 import { sql } from 'drizzle-orm';
-import { NextRequest, type NextFetchEvent } from 'next/server';
+import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hasSessionCookie, safeReturnPath } from '@/lib/auth/mode';
 import * as svc from '@/lib/services';
@@ -52,7 +52,7 @@ describe('outcomeOf', () => {
 
 describe('middleware', () => {
   const send = async (path: string, cookie = '') =>
-    (await middleware(new NextRequest(`https://console.test${path}`, { headers: { cookie } }), { waitUntil() {} } as unknown as NextFetchEvent)) as Response;
+    (await middleware(new NextRequest(`https://console.test${path}`, { headers: { cookie } }))) as Response;
 
   it('sends signed-out visitors to sign in, and back', async () => {
     const res = await send('/dashboard/tools?tab=1');
@@ -75,8 +75,8 @@ describe('middleware', () => {
   });
 });
 
-it('does not exist while another provider is active', async () => {
-  vi.stubEnv('AIVOY_AUTH_PROVIDER', 'clerk');
+it('does not exist while the dev provider is active', async () => {
+  vi.stubEnv('AIVOY_AUTH_PROVIDER', 'dev');
   expect((await GET(new Request('https://console.test/api/auth/callback/github'))).status).toBe(404);
   vi.stubEnv('AIVOY_AUTH_PROVIDER', 'aivoy');
 });

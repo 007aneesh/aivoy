@@ -67,13 +67,6 @@ export const SecretsSchema = z.object({
   previousMasterKeys,
 });
 
-const ClerkAuthSchema = z.object({
-  provider: z.literal('clerk'),
-  clerkSecretKey: z.string({ required_error: 'CLERK_SECRET_KEY is required' }).min(1, 'CLERK_SECRET_KEY is required'),
-  clerkPublishableKey: z
-    .string({ required_error: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required' })
-    .min(1, 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required'),
-});
 
 /** Signs everyone in as one local user. Refused when NODE_ENV=production. */
 const DevAuthSchema = z.object({
@@ -102,10 +95,10 @@ const OwnAuthSchema = z.object({
 });
 
 export const AuthSchema = z.preprocess(
-  (v) => (v && typeof v === 'object' && (v as { provider?: unknown }).provider === undefined ? { ...v, provider: 'clerk' } : v),
-  z.discriminatedUnion('provider', [ClerkAuthSchema, OwnAuthSchema, DevAuthSchema], {
+  (v) => (v && typeof v === 'object' && (v as { provider?: unknown }).provider === undefined ? { ...v, provider: 'aivoy' } : v),
+  z.discriminatedUnion('provider', [OwnAuthSchema, DevAuthSchema], {
     errorMap: (issue, ctx) =>
-      issue.code === 'invalid_union_discriminator' ? { message: "AIVOY_AUTH_PROVIDER must be 'aivoy', 'clerk' or 'dev'" } : { message: ctx.defaultError },
+      issue.code === 'invalid_union_discriminator' ? { message: "AIVOY_AUTH_PROVIDER must be 'aivoy' (the default) or 'dev'. Clerk is no longer supported: see DEPLOY.md, Sign-in" } : { message: ctx.defaultError },
   }),
 );
 
@@ -246,7 +239,7 @@ export type StorageConfig = z.infer<typeof StorageSchema>;
 
 /**
  * Scopes let a process validate only what it needs. `migrate` and `doctor`
- * must run before Clerk keys exist, so they load the `database` scope;
+ * must run before the rest is set up, so they load the `database` scope;
  * `secrets rewrap` loads `secrets`.
  */
 export const ScopeSchemas = {

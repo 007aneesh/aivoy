@@ -38,7 +38,7 @@ export function init({ root, force = false, out, checkDocker = dockerRunning }: 
 
   out.line();
   out.line('Next:');
-  out.line('  1. Add your Clerk keys to .env (NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY)');
-  out.line('  2. pnpm aivoy dev');
+  out.line('  1. pnpm aivoy dev');
+  out.line('  2. Open http://localhost:3030/sign-up and create your account');
   return 0;
 }

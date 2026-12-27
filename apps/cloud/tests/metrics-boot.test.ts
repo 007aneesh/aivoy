@@ -31,8 +31,6 @@ beforeAll(async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://x:x@127.0.0.1:1/x');
   vi.stubEnv('AIVOY_MASTER_KEY', Buffer.alloc(32, 7).toString('base64'));
   vi.stubEnv('REDIS_URL', '');
-  vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_x');
-  vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_x');
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://localhost:3030');
   vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', `http://127.0.0.1:${(collector.address() as AddressInfo).port}`);
 });

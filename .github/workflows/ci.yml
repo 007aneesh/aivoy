@@ -15,8 +15,6 @@ permissions:
 env:
   TURBO_TELEMETRY_DISABLED: 1
   NEXT_TELEMETRY_DISABLED: 1
-  # Placeholder in Clerk's key format. Only lets `next build` prerender; never used at runtime.
-  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
 
 jobs:
   check:
@@ -144,7 +142,6 @@ jobs:
           context: .
           load: true
           tags: aivoy:ci
-          build-args: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test every role
@@ -152,8 +149,6 @@ jobs:
           cat > ci.env <<ENV
           DATABASE_URL=postgres://aivoy:aivoy@localhost:5432/aivoy
           AIVOY_MASTER_KEY=$(openssl rand -base64 32)
-          CLERK_SECRET_KEY=sk_test_placeholder
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
           NEXT_PUBLIC_APP_URL=http://localhost:3030
           ENV
           docker run --rm --network host --env-file ci.env aivoy:ci migrate
@@ -167,6 +162,8 @@ jobs:
           docker run -d --name console --network host --env-file ci.env aivoy:ci console
           for i in $(seq 1 30); do curl -sf localhost:3030/api/live && break; sleep 1; done
           curl -sf localhost:3030/api/health
+          # Without sign-in settings, people can create an account with a password.
+          curl -sf localhost:3030/sign-in | grep -q 'Create an account'
           curl -sf -o /dev/null localhost:3030/embed/standalone.js
           curl -sf -o /dev/null localhost:3030/embed/loader.js
           # Other sites can load the widget but cannot frame the console.

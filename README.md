@@ -48,11 +48,11 @@ The whole stack is open and self-hostable: a multi-tenant Next.js cloud, a publi
 
 ```bash
 pnpm install
-pnpm aivoy init    # writes .env with a new master key; add your Clerk keys to it
+pnpm aivoy init    # writes .env with a new master key
 pnpm aivoy dev     # starts Postgres, applies migrations, runs the console on :3030, the chat runtime on :3040 and the knowledge worker
 ```
 
-No Clerk account yet? Set `AIVOY_AUTH_PROVIDER=dev` in `.env` and the console signs you in as a local user. Configuration refuses it in production.
+Open http://localhost:3030/sign-up and create an account with an email address and a password. To skip signing in while you develop, set `AIVOY_AUTH_PROVIDER=dev` in `.env`. Configuration refuses it in production.
 
 `pnpm aivoy doctor` checks Node, configuration, the database, pgvector, migrations, the job queue, the event bus and the chat runtime, and tells you what to fix.
 
@@ -69,7 +69,7 @@ Sign in → paste an LLM key → register a tool (start from a template) → pub
                                     ▼
         ┌───────────────────────────────────┐        ┌──────────────────────────────────┐
         │  console (Next.js 15)       :3030 │        │  runtime (Hono on Node)    :3040 │
-        │  /dashboard   Clerk-gated UI      │  ───▶  │  /embed/v1/chat, /embed/v1/config│
+        │  /dashboard   signed-in users     │  ───▶  │  /embed/v1/chat, /embed/v1/config│
         │  /embed/*.js  widget bundles      │ proxy  │  /v2/*  sessions, conversations, │
         │  /embed/v1,v2 chat to the runtime │        │         runs over SSE            │
         └──────────────┬────────────────────┘        └──────┬──────────────┬────────────┘
@@ -115,7 +115,7 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 
 **Tool-call de-duplication within a turn.** Some models re-emit the same `(name, args)` tool call across iterations even when the result is already in their context. The agent canonicalizes args, caches the result for the turn, and answers repeats from the cache, so the customer's webhook runs once per call.
 
-**Organizations, roles and an audit log.** aivoy owns membership: owner, admin, editor, analyst and viewer, checked by one permission matrix in `@aivoy/core`. Invite links work once and expire after 7 days. Every change writes an append-only audit row in the same transaction. Clerk (or the local dev provider) only proves who you are.
+**Organizations, roles and an audit log.** aivoy owns membership: owner, admin, editor, analyst and viewer, checked by one permission matrix in `@aivoy/core`. Invite links work once and expire after 7 days. Every change writes an append-only audit row in the same transaction. The sign-in provider only proves who you are.
 
 **Draft, publish, promote, roll back.** Edits change a draft. Publishing saves it as an immutable version; Development and Production each point at one. Chat reads only the active version of its key's environment, so a half-finished edit never reaches customers and a rollback takes effect on the next message.
 
@@ -128,7 +128,7 @@ Per-message flow: the widget streams from the runtime (directly for v2, through 
 | Layer | Choice | Why |
 |---|---|---|
 | Cloud app | Next.js 15 + App Router + RSC | Server actions for dashboard mutations, server components for sidebar data, edge for `/embed/loader.js` |
-| Sign-in | Clerk, behind an `AuthProvider` port | Clerk proves identity; organizations, roles and invites live in aivoy's own tables |
+| Sign-in | GitHub, Google or a password, with better-auth behind an `AuthProvider` port | Accounts live in your own database; no outside service needed ([ADR 0004](./docs/architecture/adr/0004-console-auth-provider.md)) |
 | Database | Postgres on Neon | Branchable for preview deploys, cheap idle |
 | ORM | Drizzle | Fast, typed, migration history that's actually readable |
 | Chat runtime | Hono on Node 22 (`apps/runtime`) | Long-lived streams and detached runs, scaled apart from the console ([ADR 0001](./docs/architecture/adr/0001-runtime-as-separate-service.md)) |
@@ -147,7 +147,7 @@ aivoy/
 ├─ apps/
 │  ├─ cloud/                Next.js console; serves the widget bundles
 │  │  ├─ app/embed/         loader.js, standalone.js; v1/* and v2/* forward to the runtime
-│  │  ├─ app/(app)/dashboard/  Clerk-gated workspace
+│  │  ├─ app/(app)/dashboard/  the signed-in workspace
 │  │  └─ instrumentation*.ts   boots the container at server start
 │  ├─ runtime/              chat runtime: v2 API, v1 compatibility routes, SSE, session tokens
 │  ├─ worker/               background jobs: document ingestion, website crawls
@@ -183,8 +183,6 @@ aivoy/
 ```bash
 pnpm install
 pnpm aivoy init    # creates .env from .env.example with a fresh AIVOY_MASTER_KEY
-# fill in NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY (free dev instance at clerk.com),
-# or set AIVOY_AUTH_PROVIDER=dev to skip Clerk locally
 pnpm aivoy dev
 ```
 
@@ -215,7 +213,7 @@ Both the console (:3030) and the runtime (:3040) serve:
 Two supported paths, both in [DEPLOY.md](./DEPLOY.md):
 
 - **Docker:** one image with roles (`console`, `runtime`, `worker`, `migrate`, `doctor`). Runs anywhere containers run.
-- **Vercel + Neon + Clerk:** the console on Vercel, plus the `runtime` and `worker` containers on any host that runs long-lived processes. Chat needs the runtime.
+- **Vercel + Neon:** the console on Vercel, plus the `runtime` and `worker` containers on any host that runs long-lived processes. Chat needs the runtime.
 
 ## Roadmap
 

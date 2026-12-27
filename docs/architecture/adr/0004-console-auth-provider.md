@@ -19,7 +19,7 @@ v1 uses Clerk for sign-in and maps Clerk organizations to tenants. Self-hosters 
 
 ## Decision
 
-**2026-12-27:** option 3's port with option 2's result. better-auth signs people in, behind the `AuthProvider` port. Clerk goes once its users have moved, so there is one sign-in to test and secure. See the [plan](../own-sign-in-plan.md). The text below is the original proposal.
+**2026-12-27:** option 3's port with option 2's result. better-auth signs people in, behind the `AuthProvider` port. Clerk is gone, so there is one sign-in to test and secure. See the [plan](../own-sign-in-plan.md). The text below is the original proposal.
 
 ### Original proposal
 

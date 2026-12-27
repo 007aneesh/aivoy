@@ -2,17 +2,12 @@ import type { Role } from './rbac';
 
 /** Who is signed in, as reported by the authentication provider. */
 export interface Identity {
-  /** `aivoy`, `clerk` or `dev`. */
+  /** `aivoy` or `dev`. */
   provider: string;
   /** Stable user id within the provider. */
   subject: string;
   email: string | null;
   name: string | null;
-  /**
-   * Provider-specific hints for bridging v1 organizations. The Clerk adapter
-   * sets the active Clerk org id and the user's role in it.
-   */
-  legacyOrg?: { id: string; role: string | null } | null;
 }
 
 /**

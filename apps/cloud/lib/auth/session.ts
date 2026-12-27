@@ -7,7 +7,7 @@ import { type Action } from '@aivoy/core';
 import { schema } from '@aivoy/db';
 import { getContainer } from '@/lib/container';
 import { can, listOrganizationsForUser, upsertUser, type OrganizationSummary, type ServiceActor } from '@/lib/services';
-import { bridgeLegacyClerkOrg, ensurePersonalOrganization } from './bridge';
+import { ensurePersonalOrganization } from './personal-organization';
 import { getAuthProvider } from './providers';
 
 export const ACTIVE_ORG_COOKIE = 'aivoy_org';
@@ -25,7 +25,7 @@ export interface Session {
  * Resolves the signed-in user and their active organization for this
  * request. Redirects to sign-in when signed out. The active organization is
  * the `aivoy_org` cookie when it names one of the user's memberships, else
- * the Clerk org they just bridged from, else their first organization.
+ * their first organization.
  * Memoized per request.
  */
 export const requireSession = cache(async (): Promise<Session> => {
@@ -49,7 +49,6 @@ export const requireSession = cache(async (): Promise<Session> => {
   const user = fresh ? known : await upsertUser(db, identity);
   const label = user.email ?? user.name ?? user.id;
 
-  const bridgedOrgId = await bridgeLegacyClerkOrg(db, { id: user.id, label }, identity);
   let organizations = await listOrganizationsForUser(db, user.id);
   if (organizations.length === 0) {
     await ensurePersonalOrganization(db, keys, { id: user.id, label, name: user.name });
@@ -57,8 +56,7 @@ export const requireSession = cache(async (): Promise<Session> => {
   }
 
   const cookieOrgId = (await cookies()).get(ACTIVE_ORG_COOKIE)?.value;
-  const active =
-    organizations.find((o) => o.id === cookieOrgId) ?? organizations.find((o) => o.id === bridgedOrgId) ?? organizations[0]!;
+  const active = organizations.find((o) => o.id === cookieOrgId) ?? organizations[0]!;
 
   const h = await headers();
   return {

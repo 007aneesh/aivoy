@@ -7,6 +7,5 @@ packages:
 # pnpm 9 (packageManager) reads the same override from package.json.
 overrides:
   '@opentelemetry/api': 1.9.1
-  # Security fixes that @clerk/shared and next pin away from. See docs/security/dependency-advisories.md.
-  js-cookie: ^3.0.8
+  # Security fixes that next pins away from. See docs/security/dependency-advisories.md.
   next>postcss: ^8.5.35
