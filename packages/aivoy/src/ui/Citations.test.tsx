@@ -23,3 +23,32 @@ describe('citations', () => {
     expect(html('Plain')).toBe('<div class="aivoy-msg aivoy-msg--assistant"><div class="aivoy-msg__inner"><div class="aivoy-msg__text">Plain</div></div></div>');
   });
 });
+
+describe('bold text', () => {
+  const body = (out: string) => out.match(/aivoy-msg__text">(.*?)<\/div>/s)?.[1] ?? '';
+  const strip = (out: string) => body(out).replace(/<sup.*?<\/sup>/g, '^');
+
+  it('shows bold instead of asterisks', () => {
+    expect(body(html('Send it to the **Lindqvist depot**. **A**'))).toBe('Send it to the <strong>Lindqvist depot</strong>. <strong>A</strong>');
+  });
+
+  it('keeps each citation where it stands, next to or inside bold', () => {
+    const text = 'To **the depot** now';
+    expect(strip(html(text, [cite(1, 16)]))).toBe('To <strong>the depot</strong>^ now');
+    expect(strip(html(text, [cite(1, 14)]))).toBe('To <strong>the depot</strong>^ now');
+    expect(strip(html(text, [cite(1, 8)]))).toBe('To <strong>the</strong>^<strong> depot</strong> now');
+  });
+
+  it('leaves asterisks that are not bold', () => {
+    for (const text of ['2 ** 3 ** 4', '**not closed', '**one\ntwo**', '****', 'a * b']) expect(body(html(text))).toBe(text);
+  });
+
+  it('escapes what is inside bold', () => {
+    expect(body(html('**<img src=x>**'))).toBe('<strong>&lt;img src=x&gt;</strong>');
+  });
+
+  it("shows a visitor's own message as they typed it", () => {
+    const out = renderToStaticMarkup(<MessageBubble message={{ id: 'u', role: 'user', createdAt: 0, parts: [{ kind: 'text', text: '**hi**' }] }} />);
+    expect(body(out)).toBe('**hi**');
+  });
+});

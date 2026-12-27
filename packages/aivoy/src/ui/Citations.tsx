@@ -4,12 +4,36 @@ import type { Citation, MessagePart } from '../core/types';
 /** Only web addresses become links, whatever the server sends. */
 const href = (c: Citation) => (c.url && /^https?:\/\//i.test(c.url) ? c.url : null);
 
-/** Text with small source numbers where the citations stand. */
-export function CitedText({ text, citations }: { text: string; citations?: Citation[] }) {
-  if (!citations?.length) return <>{text}</>;
+interface Run {
+  from: number;
+  to: number;
+  bold: boolean;
+}
+
+/** The text without its `**` markers, as ranges of the original, so citation offsets still fit. Bold stays within one line. */
+function runs(text: string): Run[] {
+  const out: Run[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/\*\*(?=[^\s*]).*?\S\*\*/g)) {
+    const end = m.index + m[0].length;
+    out.push({ from: at, to: m.index, bold: false }, { from: m.index + 2, to: end - 2, bold: true });
+    at = end;
+  }
+  out.push({ from: at, to: text.length, bold: false });
+  return out;
+}
+
+/** The assistant's text: bold, and small source numbers where the citations stand. */
+export function CitedText({ text, citations = [] }: { text: string; citations?: Citation[] }) {
+  const all = runs(text);
+  const between = (from: number, to: number) =>
+    all.map((r) => {
+      const piece = text.slice(Math.max(r.from, from), Math.max(r.from, from, Math.min(r.to, to)));
+      return piece && (r.bold ? <strong key={r.from}>{piece}</strong> : <Fragment key={r.from}>{piece}</Fragment>);
+    });
   let from = 0;
   const pieces = citations.map((c, i) => {
-    const before = text.slice(from, c.offset);
+    const before = between(from, c.offset);
     from = Math.max(from, c.offset);
     const url = href(c);
     const label = `Source ${c.number}: ${c.title}`;
@@ -22,7 +46,7 @@ export function CitedText({ text, citations }: { text: string; citations?: Citat
       </Fragment>
     );
   });
-  return <>{pieces}{text.slice(from)}</>;
+  return <>{pieces}{between(from, text.length)}</>;
 }
 
 /** Every cited source of a message once, by number. */
