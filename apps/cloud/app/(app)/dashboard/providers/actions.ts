@@ -7,7 +7,10 @@ import { checkKey } from '@/lib/check-key';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
 import { invalidate } from '@/lib/invalidate';
-import { PROVIDERS } from '@/lib/providers';
+import { openCredential } from '@aivoy/runtime-core';
+import { listChatModels } from '@/lib/provider-models';
+import { providerOf, PROVIDERS } from '@/lib/providers';
+import * as svc from '@/lib/services';
 import { can, createCredential, deleteCredential, ServiceError } from '@/lib/services';
 
 const ProviderEnum = z.enum(['openai', 'anthropic', 'gemini', 'grok', 'groq']);
@@ -21,11 +24,13 @@ const PROVIDER_BASE_URLS: Record<string, string | null> = {
   groq: 'https://api.groq.com/openai/v1',
 };
 
+const Model = z.string().trim().min(1, 'Enter a model name').max(80);
+
 const Schema = z.object({
   provider: ProviderEnum,
   label: z.string().trim().min(1).max(60),
   apiKey: z.string().trim().min(8),
-  model: z.string().trim().min(1).max(80),
+  model: Model,
   baseUrl: z
     .string()
     .trim()
@@ -65,6 +70,31 @@ export async function createProvider(formData: FormData): Promise<ActionResult> 
       baseUrl,
     });
 
+    revalidatePath('/dashboard', 'layout');
+    return undefined;
+  });
+}
+
+/** The chat models a connected account can use, from the provider itself. Null when there is no list. */
+export async function loadModels(formData: FormData): Promise<ActionResult<string[] | null>> {
+  return runAction('credential.models', async () => {
+    const { actor } = await requireSession();
+    can(actor, 'credentials.manage');
+    const { db, keys, logger } = getContainer();
+    const opened = await openCredential(db, keys, actor.organizationId, z.string().uuid().parse(formData.get('id')));
+    if (!opened) throw new ServiceError('Credential not found.', 404);
+    const provider = providerOf(opened.credential);
+    if (!provider) return null;
+    const models = await listChatModels(provider, opened.apiKey);
+    if (!models) logger.warn('credential.models_not_listed', { provider });
+    return models;
+  });
+}
+
+export async function changeModel(formData: FormData): Promise<ActionResult> {
+  return runAction('credential.change_model', async () => {
+    const { actor } = await requireSession();
+    await svc.changeModel(getContainer().db, actor, z.string().uuid().parse(formData.get('id')), Model.parse(formData.get('model') ?? ''));
     revalidatePath('/dashboard', 'layout');
     return undefined;
   });

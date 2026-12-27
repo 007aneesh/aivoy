@@ -7,10 +7,11 @@ import { useAction } from '@/components/useAction';
 import { PROVIDERS, type ProviderId } from '@/lib/providers';
 import { Playground } from '../playground/Playground';
 import { createProvider } from '../providers/actions';
-import { describeAndPreview, goLiveAction } from './actions';
+import { ModelPicker, type Account } from '../providers/ModelPicker';
+import { describeAndPreview, goLiveAction, previewAction } from './actions';
 
 export interface SetupProps {
-  model: { provider: string; model: string } | null;
+  model: Account | null;
   assistant: { name: string; greeting: string | null; systemPrompt: string | null };
   /** The key for the test chat, once the draft runs in Development. */
   testToken: string | null;
@@ -68,9 +69,23 @@ const ASK = 'Ask an owner or admin of this organization to do this step.';
 
 export function SetupFlow({ model, assistant, testToken, can }: SetupProps) {
   const [changing, setChanging] = useState<1 | 2 | null>(null);
+  /** In step 1: connect another account, instead of changing the model of this one. */
+  const [another, setAnother] = useState(false);
   const described = testToken !== null;
+  const close = () => {
+    setChanging(null);
+    setAnother(false);
+  };
+  // The test chat in step 3 answers with what is in Development, so put the new model there too.
+  const { run: refreshTest, error } = useAction(previewAction);
+  const modelChanged = () => {
+    close();
+    if (described) refreshTest(new FormData());
+  };
   const open = changing ?? (!model ? 1 : !described ? 2 : 3);
   return (
+    <>
+    <FormError>{error}</FormError>
     <ol className="setup">
       <Step
         n={1}
@@ -79,7 +94,18 @@ export function SetupFlow({ model, assistant, testToken, can }: SetupProps) {
         summary={open === 1 ? 'Your assistant answers with your own account at one of these providers. You pay them directly; aivoy adds nothing.' : model && `Answers with ${model.model}.`}
         onChange={can.connect ? () => setChanging(1) : undefined}
       >
-        {can.connect ? <ConnectModel onDone={() => setChanging(null)} onCancel={model ? () => setChanging(null) : undefined} /> : <p className="callout">{ASK}</p>}
+        {!can.connect ? (
+          <p className="callout">{ASK}</p>
+        ) : model && !another ? (
+          <>
+            <ModelPicker account={model} onDone={modelChanged} onCancel={close} />
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAnother(true)}>
+              Connect another account instead
+            </button>
+          </>
+        ) : (
+          <ConnectModel onDone={modelChanged} onCancel={model ? close : undefined} />
+        )}
       </Step>
       <Step
         n={2}
@@ -101,6 +127,7 @@ export function SetupFlow({ model, assistant, testToken, can }: SetupProps) {
         {can.launch ? <Launch /> : <p className="callout">{ASK}</p>}
       </Step>
     </ol>
+    </>
   );
 }
 

@@ -6,6 +6,7 @@ import { Code, CopyButton, PageHeader } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
 import { setupState, type SetupState } from '@/lib/services';
+import { providerOf } from '@/lib/providers';
 import { embedSnippet } from '@/lib/snippet';
 import { SetupFlow } from './setup/SetupFlow';
 
@@ -22,7 +23,7 @@ export default async function DashboardPage() {
       <div>
         <PageHeader title="Put an AI assistant on your site" description="Four steps, about five minutes. You need an account with an AI provider." />
         <SetupFlow
-          model={model && { provider: model.provider, model: model.model }}
+          model={model && { id: model.credentialId, model: model.model, provider: providerOf(model) }}
           assistant={{ name: persona.name, greeting: persona.greeting, systemPrompt: persona.instructions || null }}
           testToken={state.development.version !== null ? (state.testKey?.publicToken ?? null) : null}
           can={{

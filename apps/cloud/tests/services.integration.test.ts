@@ -127,6 +127,19 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       expect(JSON.stringify(list)).not.toMatch(/sk-test|encrypted|wrapped/i);
     });
 
+    it('changes the model of a saved account, and records it', async () => {
+      await expect(svc.changeModel(db, as('eddie', 'editor'), credId, 'gpt-4.1')).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(svc.changeModel(db, { ...as('adam', 'admin'), organizationId: '00000000-0000-4000-8000-000000000000' }, credId, 'gpt-4.1')).rejects.toMatchObject({ status: 404 });
+      await svc.changeModel(db, as('adam', 'admin'), credId, 'gpt-4.1');
+      expect((await svc.listCredentials(db, as('vic', 'viewer')))[0]!.model).toBe('gpt-4.1');
+      const changes = async () => (await svc.listAudit(db, as('olive', 'owner'))).filter((a) => a.action === 'credential.model_changed');
+      expect((await changes())[0]!.metadata).toMatchObject({ from: 'gpt-4o-mini', to: 'gpt-4.1' });
+      await svc.changeModel(db, as('adam', 'admin'), credId, 'gpt-4.1');
+      expect(await changes()).toHaveLength(1);
+      expect((await openCredential(db, keys, orgId, credId))?.apiKey).toBe('sk-test-secret-123456');
+      await svc.changeModel(db, as('adam', 'admin'), credId, 'gpt-4o-mini');
+    });
+
     // Used by later tests.
     it('exists for the publish tests', () => expect(credId).toBeTruthy());
   });
@@ -187,6 +200,16 @@ describe.skipIf(!TEST_DATABASE_URL)('console services', () => {
       expect(live?.snapshot.persona.greeting).toBe('Hi');
       expect(live?.snapshot.model?.credentialId).toBeTruthy();
       expect(live?.snapshot.tools.map((t) => t.name)).toEqual(['lookup']);
+    });
+
+    it('keeps the published model until someone publishes the new one', async () => {
+      const [cred] = await svc.listCredentials(db, as('adam', 'admin'));
+      await svc.changeModel(db, as('adam', 'admin'), cred!.id, 'gpt-4.1');
+      const [prod] = (await svc.listEnvironments(db, orgId)).filter((e) => e.slug === 'production');
+      expect((await activeSnapshot(db, prod!.id))?.snapshot.model?.model).toBe('gpt-4o-mini');
+      const status = await svc.releaseStatus(db, as('adam', 'admin'));
+      expect(status.environments[0]!.changes.map((c) => c.summary)).toEqual(['model: openai/gpt-4.1']);
+      await svc.changeModel(db, as('adam', 'admin'), cred!.id, 'gpt-4o-mini');
     });
 
     it('refuses rollback to another organization’s version', async () => {
