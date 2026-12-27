@@ -60,7 +60,7 @@ export interface ConciergeProviderProps {
   persistence?: PersistenceConfig;
   cards?: Record<string, React.ComponentType<{ data: unknown }>>;
   onEvent?: (event: ConciergeEvent) => void;
-  /** Tells a waiting visitor that the chat service is starting. */
+  /** Tells a waiting visitor that the chat service is starting. With `cloud`, the client's own is used. */
   readiness?: Pick<Readiness, 'waking' | 'subscribe'>;
   children: ReactNode;
 }
@@ -76,7 +76,7 @@ export function ConciergeProvider(props: ConciergeProviderProps) {
     persistence = { strategy: 'local' },
     cards = {},
     onEvent,
-    readiness,
+    readiness = cloud?.client.readiness ?? undefined,
     children,
   } = props;
 

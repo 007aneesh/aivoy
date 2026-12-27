@@ -1,6 +1,6 @@
 {
   "name": "aivoy",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Drop-in AI concierge widget for React apps. Streaming, tool calls, custom cards.",
   "license": "Apache-2.0",
   "type": "module",

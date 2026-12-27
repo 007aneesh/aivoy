@@ -33,6 +33,8 @@ export function Chat() {
 
 `V2Client` needs version 0.2.0 or newer. It talks to the aivoy server's v2 protocol: the server keeps the conversation, answers show their sources, and a dropped connection resumes where it stopped.
 
+Some hosts stop an idle server and need up to a minute to start it. The widget wakes it when the page loads, holds a message until it is up, and tells the visitor. This needs version 0.2.1 or newer and a `host` that ends in `/embed`.
+
 For signed-in visitors, pass `getUserToken`, a function that returns a [token your server signed](https://aivoy.vercel.app/docs/visitors). Call `client.identify()` after someone signs in and `client.logout()` when they sign out.
 
 ## Your own server, or protocol v1
@@ -162,6 +164,7 @@ function YourCustomUI() {
 | `Concierge` | `aivoy` | Launcher and chat window |
 | `ConciergeProvider`, `useConcierge` | `aivoy` | The state without the interface |
 | `V2Client`, `V2Error` | `aivoy` | Client for the v2 protocol |
+| `Readiness` | `aivoy` | Wakes a sleeping server for an `adapter`: pass its `fetch` to `proxyAdapter` and the object as the `readiness` prop |
 | `defineTool` | `aivoy` | A typed tool that runs in the browser |
 | `CardRenderer`, `ListingCards`, `ProductCards`, `LinkCard` | `aivoy` | The built-in cards |
 | `proxyAdapter`, `openaiAdapter`, `anthropicAdapter`, `geminiAdapter`, `mockAdapter` | `aivoy/adapters` | Chat back ends for `adapter` |

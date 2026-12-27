@@ -95,17 +95,14 @@ async function mount(opts: MountOptions): Promise<void> {
   }
 
   const v2 = opts.protocol === 'v2';
+  // The console forwards /embed/v2/* to the runtime's /v2/*.
+  const client = v2 ? new V2Client({ host: `${host}/embed`, publishableKey: opts.token, getUserToken: opts.getUserToken }) : null;
   // Starts at page load, so a sleeping chat service has a head start on the
   // first message. The config comes from the console and does not wait for it.
-  const readiness = new Readiness({ url: `${host}/embed/v1/ready` });
+  const readiness = client?.readiness ?? new Readiness({ url: `${host}/embed/v1/ready` });
   void readiness.check().catch(() => {});
   const config = await fetchConfig(host, opts.token);
-  let client: V2Client | null = null;
-  if (v2) {
-    // The console forwards /embed/v2/* to the runtime's /v2/*.
-    client = new V2Client({ host: `${host}/embed`, publishableKey: opts.token, getUserToken: opts.getUserToken, fetch: readiness.fetch });
-    active = { client, engine: null };
-  }
+  if (client) active = { client, engine: null };
   const theme = { ...(config.theme ?? {}), ...(opts.theme ?? {}) };
 
   const adapter = v2

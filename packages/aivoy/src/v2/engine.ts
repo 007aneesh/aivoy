@@ -51,6 +51,8 @@ export class V2Engine {
    * joins the restored conversation.
    */
   async hydrate(): Promise<void> {
+    // A head start on the first message, for a chat service that sleeps.
+    void this.deps.client.readiness?.check().catch(() => {});
     const loading = this.loading.then(() => this.load());
     this.loading = loading.then(
       () => {},
