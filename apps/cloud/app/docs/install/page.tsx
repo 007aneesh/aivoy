@@ -73,7 +73,7 @@ export function Chat() {
   );
 }`}</Code>
       <Note warning>
-        <C>V2Client</C> needs a version of the package newer than 0.1.2. Until that is on npm, use the script tag.
+        <C>V2Client</C> needs version 0.2.0 or newer of the package.
       </Note>
       <p>For your own chat window, wrap your components in the provider and use the hook:</p>
       <Code>{`import { ConciergeProvider, useConcierge } from 'aivoy';

@@ -6,10 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0]
+
+Existing code keeps working: `adapter` and protocol v1 have not changed. Look at the page after you upgrade, because the default look has.
+
 ### Added
+- `V2Client` and the `cloud` prop, for the aivoy server's v2 protocol. The server keeps the conversation, a dropped connection resumes where it stopped, and visitors can be signed in with `getUserToken`, `identify()` and `logout()`.
+- Browser tools: a tool can take a JSON Schema in `parameters` instead of a zod `input`, and `proxyAdapter` offers the widget's tools to the server.
+- `readiness` prop on `<Concierge>`, to tell visitors that the chat service is starting.
 - Answers from the knowledge base show source numbers in the text and a list of sources below it, with links for web pages. Needs a v2 server (`citation` events).
 
 ### Changed
+- The license is Apache-2.0. Versions up to 0.1.2 are MIT.
+- `MessagePart` has a third kind, `error`. A `switch` that lists every kind needs a case for it.
 - New default look: a solid launcher, a plain header, square-cornered controls and drawn icons. The chat fills the screen on phones. Class names and CSS variables are the same, except for `.aivoy-launcher__halo`, `.aivoy-prompt__icon` and `.aivoy-panel__empty-avatar-wrap`, which are gone.
 - The default accent is `#1f3dff`. Pass `theme.accent` to keep `#7c3aed`.
 - Animations stop for visitors who ask their system for less motion.
@@ -19,7 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The message box has a label for screen readers.
 - A restored conversation skips message parts this version does not know, instead of showing them as a failed tool.
 
-## [0.1.1]
+## [0.1.2]
 
 ### Fixed
 - `repository`, `homepage`, and `bugs` URLs corrected to `github.com/007aneesh/aivoy`. No code changes — metadata only.

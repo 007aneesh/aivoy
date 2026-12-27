@@ -74,7 +74,7 @@ export interface Tool<TInput extends ZodTypeAny = ZodTypeAny, TOutput = unknown>
   description: string;
   input?: TInput;
   parameters?: Record<string, unknown>;
-  run: (args: z.infer<TInput> | Record<string, unknown>, ctx: ToolRunContext) => Promise<TOutput> | TOutput;
+  run: (args: z.infer<TInput>, ctx: ToolRunContext) => Promise<TOutput> | TOutput;
   /** If set, a successful result is rendered as a card of this type instead of being summarized as text. */
   renderAs?: string;
 }
