@@ -1,5 +1,6 @@
 import type { Message, ToolCallRecord } from '../core/types';
 import { CitedText, Sources } from './Citations';
+import { Icon } from './icons';
 import { CardRenderer } from './cards/CardRenderer';
 
 const TOOL_LABEL_OVERRIDES: Record<string, { running: string; error: string }> = {
@@ -44,7 +45,7 @@ export function MessageBubble({ message, waking = false }: { message: Message; w
               <div key={i} className="aivoy-msg__text">
                 <CitedText text={part.text} citations={part.citations} />
                 {message.pending && i === message.parts.length - 1 && (
-                  <span className="aivoy-msg__caret" aria-hidden>▍</span>
+                  <span className="aivoy-msg__caret" aria-hidden />
                 )}
               </div>
             );
@@ -52,7 +53,7 @@ export function MessageBubble({ message, waking = false }: { message: Message; w
           if (part.kind === 'error') {
             return (
               <div key={i} className="aivoy-msg__error" role="status">
-                <span className="aivoy-msg__error-icon" aria-hidden>⚠</span>
+                <span className="aivoy-msg__error-icon"><Icon name="alert" /></span>
                 <span className="aivoy-msg__error-text">{part.error}</span>
               </div>
             );
@@ -92,7 +93,7 @@ export function MessageBubble({ message, waking = false }: { message: Message; w
                   {tc.status === 'running' ? (
                     <span className="aivoy-tool__spinner" aria-hidden />
                   ) : (
-                    <span aria-hidden>⚠</span>
+                    <Icon name="alert" size={12} />
                   )}
                   <span>{humanizeToolName(tc.name, tc.status)}</span>
                 </div>

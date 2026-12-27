@@ -23,7 +23,7 @@ function ConciergeShell() {
   const { open, setOpen } = useConcierge();
   const { assistant, theme } = useConciergeContext();
   const position = theme.position ?? 'bottom-right';
-  const accent = theme.accent ?? '#7c3aed';
+  const accent = theme.accent ?? '#1f3dff';
   const radius = theme.radius ?? 'lg';
   const mode = theme.mode ?? 'auto';
 

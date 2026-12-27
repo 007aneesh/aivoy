@@ -15,8 +15,7 @@ export function SuggestedPrompts({
           className="aivoy-prompt"
           onClick={() => onPick(p)}
         >
-          <span className="aivoy-prompt__icon" aria-hidden>✦</span>
-          <span>{p}</span>
+          {p}
         </button>
       ))}
     </div>

@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Icon } from './icons';
 
 export function Composer({
   placeholder,
@@ -38,6 +39,7 @@ export function Composer({
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={onKey}
         rows={1}
+        aria-label={placeholder ?? 'Your message'}
         disabled={disabled}
       />
       {isStreaming ? (
@@ -47,7 +49,7 @@ export function Composer({
           onClick={onStop}
           aria-label="Stop"
         >
-          ◼
+          <Icon name="stop" />
         </button>
       ) : (
         <button
@@ -56,7 +58,7 @@ export function Composer({
           disabled={!value.trim() || disabled}
           aria-label="Send"
         >
-          ➤
+          <Icon name="send" />
         </button>
       )}
     </form>

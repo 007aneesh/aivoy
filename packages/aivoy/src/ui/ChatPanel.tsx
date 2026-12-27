@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useConcierge } from '../core/useConcierge';
 import { useConciergeContext } from '../core/ConciergeProvider';
 import { ask } from './ask';
+import { Icon } from './icons';
 import { MessageBubble } from './MessageBubble';
 import { SuggestedPrompts } from './SuggestedPrompts';
 import { Composer } from './Composer';
@@ -33,8 +34,12 @@ export function ChatPanel({ onClose }: { onClose: () => void }) {
     <div className={`aivoy-panel aivoy-panel--${position}`} role="dialog" aria-label={assistant.name}>
       <header className="aivoy-panel__header">
         <div className="aivoy-panel__identity">
-          {assistant.avatarUrl && (
+          {assistant.avatarUrl ? (
             <img src={assistant.avatarUrl} alt="" className="aivoy-panel__avatar" />
+          ) : (
+            <span className="aivoy-panel__avatar aivoy-panel__avatar--default" aria-hidden>
+              <Icon name="chat" size={15} />
+            </span>
           )}
           <div className="aivoy-panel__name">{assistant.name}</div>
         </div>
@@ -46,7 +51,7 @@ export function ChatPanel({ onClose }: { onClose: () => void }) {
             onClick={onClose}
             aria-label="Close"
           >
-            ✕
+            <Icon name="close" />
           </button>
         </div>
       </header>
@@ -54,15 +59,7 @@ export function ChatPanel({ onClose }: { onClose: () => void }) {
       <div className="aivoy-panel__body" ref={scrollRef}>
         {isEmpty ? (
           <div className="aivoy-panel__empty">
-            {assistant.avatarUrl && (
-              <div className="aivoy-panel__empty-avatar-wrap">
-                <img
-                  src={assistant.avatarUrl}
-                  alt=""
-                  className="aivoy-panel__empty-avatar"
-                />
-              </div>
-            )}
+            {assistant.avatarUrl && <img src={assistant.avatarUrl} alt="" className="aivoy-panel__empty-avatar" />}
             <div className="aivoy-panel__greeting">{greeting}</div>
             <SuggestedPrompts
               prompts={assistant.suggestedPrompts ?? []}
@@ -134,7 +131,7 @@ function HeaderMenu({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        ⋯
+        <Icon name="more" />
       </button>
       {open && (
         <div className="aivoy-menu__list" role="menu">
@@ -148,7 +145,7 @@ function HeaderMenu({
                 setOpen(false);
               }}
             >
-              <span className="aivoy-menu__icon" aria-hidden>↺</span>
+              <span className="aivoy-menu__icon" ><Icon name="restart" /></span>
               <span>New chat</span>
             </button>
           )}
@@ -160,7 +157,7 @@ function HeaderMenu({
             rel="noopener noreferrer"
             onClick={() => setOpen(false)}
           >
-            <span className="aivoy-menu__icon" aria-hidden>↗</span>
+            <span className="aivoy-menu__icon" ><Icon name="link" /></span>
             <span>Visit Aivoy</span>
           </a>
           <a
@@ -171,7 +168,7 @@ function HeaderMenu({
             rel="noopener noreferrer"
             onClick={() => setOpen(false)}
           >
-            <span className="aivoy-menu__icon" aria-hidden>?</span>
+            <span className="aivoy-menu__icon" ><Icon name="help" /></span>
             <span>Help &amp; docs</span>
           </a>
           <div className="aivoy-menu__sep" />

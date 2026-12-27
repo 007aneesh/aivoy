@@ -1,57 +1,57 @@
 # aivoy
 
-A drop-in AI concierge widget for React apps. Streaming responses, tool calls, custom cards, session-scoped chat history.
+The chat widget of [aivoy](https://github.com/007aneesh/aivoy), an open-source AI assistant for websites. It streams answers, shows their sources, runs tools and renders cards. Use it with an aivoy server, or with any server that streams NDJSON.
 
 ```bash
 npm install aivoy
 ```
 
-Pairs with the [aivoy cloud](https://github.com/007aneesh/aivoy) for a managed multi-LLM gateway, or works against any server that streams ND-JSON.
+No React on your site? Use the [script tag](https://aivoy.vercel.app/docs/install) instead. It needs no build step.
 
 ## Quick start
 
 ```tsx
-import { Concierge } from 'aivoy';
-import { proxyAdapter } from 'aivoy/adapters';
+import { Concierge, V2Client } from 'aivoy';
 import 'aivoy/styles.css';
 
-export function App() {
+const client = new V2Client({ host: 'https://your-aivoy-host/embed', publishableKey: 'pk_...' });
+
+export function Chat() {
   return (
     <Concierge
-      adapter={proxyAdapter({
-        url: 'https://your-aivoy-host/embed/v1/chat',
-        headers: () => ({ Authorization: `Bearer pk_...` }),
-      })}
+      cloud={{ client, storageKey: 'my-site-chat' }}
       assistant={{
-        name: 'Concierge',
+        name: 'Juniper',
         greeting: 'Hi! How can I help?',
-        suggestedPrompts: ['Show me popular options', 'What can you do?'],
+        suggestedPrompts: ['Can I return worn shoes?', 'Where is my order?'],
       }}
-      theme={{ accent: '#7c3aed', position: 'bottom-right' }}
+      theme={{ accent: '#1f3dff', position: 'bottom-right' }}
     />
   );
 }
 ```
 
-That's the floating launcher + chat panel. The widget streams tokens, calls tools server-side, and renders structured results as cards.
+`V2Client` is not in 0.1.2 or earlier. It talks to the aivoy server's v2 protocol: the server keeps the conversation, answers show their sources, and a dropped connection resumes where it stopped.
 
-## Two ways to embed
+For signed-in visitors, pass `getUserToken`, a function that returns a [token your server signed](https://aivoy.vercel.app/docs/visitors). Call `client.identify()` after someone signs in and `client.logout()` when they sign out.
 
-**React app** — install the package, mount `<Concierge>` directly. Full control, typed props, custom card components.
+## Your own server, or protocol v1
 
-**Any HTML page** — drop a single script tag, no framework needed:
+Pass an `adapter` instead of `cloud`. The widget then keeps the conversation in the browser and sends all of it with each message. There are no sources.
 
-```html
-<script
-  src="https://your-aivoy-host/embed/loader.js"
-  data-token="pk_..."
-  async
-></script>
+```tsx
+import { proxyAdapter } from 'aivoy/adapters';
+
+<Concierge
+  adapter={proxyAdapter({
+    url: 'https://your-aivoy-host/embed/v1/chat',
+    headers: () => ({ Authorization: 'Bearer pk_...' }),
+  })}
+  assistant={{ name: 'Juniper' }}
+/>;
 ```
 
-Use the script tag for marketing sites, Webflow, Shopify themes, plain HTML. Use the npm package when you're already in a React app or need custom card rendering.
-
-## Adapters
+### Adapters
 
 | Adapter | Use it for | Browser-safe |
 |---|---|---|
@@ -61,19 +61,19 @@ Use the script tag for marketing sites, Webflow, Shopify themes, plain HTML. Use
 | `geminiAdapter({ apiKey })` | Local dev / demos | No (leaks key) |
 | `mockAdapter()` | Tests, offline | Yes |
 
-`proxyAdapter` POSTs `{ messages }` to your server and expects `application/x-ndjson` back — one chunk per line:
+`proxyAdapter` POSTs `{ messages }` to your server and expects `application/x-ndjson` back, one chunk per line:
 
 ```
 {"type":"text","delta":"Hello"}
 {"type":"tool_status","id":"t_1","name":"searchListings","status":"running"}
 {"type":"card","cardType":"listingCards","data":[…]}
-{"type":"text","delta":" — here are five options."}
+{"type":"text","delta":" Here are five options."}
 {"type":"done"}
 ```
 
 ## Tools
 
-Tools are how the assistant pulls live data. The widget itself doesn't define them — your server does. With the [aivoy cloud](https://github.com/007aneesh/aivoy) you register tools in a dashboard; with your own server, you implement the chat endpoint to dispatch them.
+Tools are how the assistant pulls live data. The widget itself doesn't define them. Your server does. With the [aivoy cloud](https://github.com/007aneesh/aivoy) you register tools in a dashboard; with your own server, you implement the chat endpoint to dispatch them.
 
 Each tool call surfaces in the widget as a status chip while running, and the result either renders as a card (when the server sets `renderAs`) or feeds back to the LLM as raw JSON for narration.
 
@@ -103,23 +103,18 @@ For the script-tag embed, set `window.aivoyCards` before the loader script:
 </script>
 ```
 
-Strings and `HTMLElement` returns both work — non-React sites get full custom UI without adopting React.
+Return an `HTMLElement` or a string of HTML. Escape every value you put in a string.
 
 ## Persistence
 
-```tsx
-// Default — survives reloads in the same tab, wiped when the tab closes.
-persistence={{ strategy: 'session', key: 'aivoy:my-app' }}
+Only with an `adapter`. With `cloud`, the server keeps the conversation.
 
-// Persists across browser restarts.
-persistence={{ strategy: 'local', key: 'aivoy:my-app' }}
-
-// Disable.
-persistence={{ strategy: 'none' }}
-
-// Bring your own backend.
-persistence={{ strategy: 'remote', load, save }}
-```
+| `persistence` | The conversation stays |
+|---|---|
+| `{ strategy: 'local', key }` | In this browser. The default. |
+| `{ strategy: 'session', key }` | Until the tab closes. |
+| `{ strategy: 'remote', load, save }` | Where your functions put it. |
+| `{ strategy: 'none' }` | Until the page reloads. |
 
 ## Theming
 
@@ -127,29 +122,30 @@ The `theme` prop covers common knobs:
 
 | Key | Values |
 |---|---|
-| `accent` | hex (`#7c3aed`) — buttons, chips, launcher |
+| `accent` | A dark enough hex color, such as `#1f3dff`. Text on it is white. |
 | `mode` | `light` / `dark` / `auto` |
 | `position` | `bottom-right` / `bottom-left` |
 | `radius` | `sm` / `md` / `lg` / `xl` |
 
-For deeper control, override CSS variables anywhere downstream of `.aivoy-root`:
+For finer control, set CSS variables. All of them are at the top of `aivoy/styles.css`:
 
 ```css
 .aivoy-root {
-  --aivoy-accent: #ff6a3d;
   --aivoy-radius: 20px;
-  --aivoy-font: 'Inter', system-ui, sans-serif;
+  --aivoy-bubble-assistant-bg: #f3f0ea;
 }
 ```
 
-## Headless
+Set the accent with the `theme` prop, which wins over the variable.
 
-Skip the built-in UI entirely:
+## Your own chat window
+
+Use the state without the interface:
 
 ```tsx
 import { ConciergeProvider, useConcierge } from 'aivoy';
 
-<ConciergeProvider adapter={...} assistant={{ name: 'Concierge' }}>
+<ConciergeProvider cloud={{ client, storageKey: 'my-site-chat' }} assistant={{ name: 'Juniper' }}>
   <YourCustomUI />
 </ConciergeProvider>;
 
@@ -159,22 +155,24 @@ function YourCustomUI() {
 }
 ```
 
-## API surface
+## Exports
 
 | Export | From | What it is |
 |---|---|---|
-| `Concierge` | `aivoy` | Main floating launcher + chat panel |
-| `ConciergeProvider`, `useConcierge` | `aivoy` | Headless |
-| `MessageBubble`, `Composer`, `CardRenderer` | `aivoy` | Sub-components for custom layouts |
-| `proxyAdapter`, `openaiAdapter`, `anthropicAdapter`, `geminiAdapter`, `mockAdapter` | `aivoy/adapters` | Chat backends |
-| `'aivoy/styles.css'` | side-effect import | Default styles |
+| `Concierge` | `aivoy` | Launcher and chat window |
+| `ConciergeProvider`, `useConcierge` | `aivoy` | The state without the interface |
+| `V2Client`, `V2Error` | `aivoy` | Client for the v2 protocol |
+| `defineTool` | `aivoy` | A typed tool that runs in the browser |
+| `CardRenderer`, `ListingCards`, `ProductCards`, `LinkCard` | `aivoy` | The built-in cards |
+| `proxyAdapter`, `openaiAdapter`, `anthropicAdapter`, `geminiAdapter`, `mockAdapter` | `aivoy/adapters` | Chat back ends for `adapter` |
+| `'aivoy/styles.css'` | | Default styles |
 
-Full TypeScript types ship with the package.
+Types ship with the package.
 
 ## Browser support
 
-Modern evergreen browsers. Uses `fetch` streams (`ReadableStream` + `TextDecoder`) which are supported everywhere except IE11 and Safari < 14.1.
+Current versions of Chrome, Edge, Firefox and Safari.
 
 ## License
 
-MIT.
+[Apache-2.0](https://github.com/007aneesh/aivoy/blob/main/LICENSE)
