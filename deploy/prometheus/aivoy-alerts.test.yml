@@ -635,3 +635,20 @@ tests:
             exp_annotations:
               summary: "Knowledge search queries take 1.95k ms at p95"
               description: "Every automatic answer waits for them. Check database load, and that the vector index fits in memory."
+
+  - name: sign-in failing
+    interval: 1m
+    input_series:
+      - series: 'aivoy_auth_requests_total{outcome="error", service_name="aivoy-console"}'
+        values: '0 0 2 4 4 4'
+      - series: 'aivoy_auth_requests_total{outcome="refused", service_name="aivoy-console"}'
+        values: '0 50 100 150 150 150'
+    alert_rule_test:
+      - { eval_time: 1m, alertname: AivoySignInFailing, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: AivoySignInFailing
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Signing in to the console fails"
+              description: "Look for auth.error and auth.failed in the console logs. Usual causes: the database is unreachable, or a GitHub or Google client secret expired or has the wrong callback address."

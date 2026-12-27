@@ -59,6 +59,7 @@ it('reports zero failed invalidations of every type at boot, then counts on the 
     await flush();
     expect(failures()).toEqual({ key: 0, org: 0, env: 0, cred: 0, ikey: 0 });
     expect(counts('aivoy.runtime.probe', 'outcome')).toEqual({ ready: 0, waiting: 0 });
+    expect(counts('aivoy.auth.requests', 'outcome')).toEqual({ ok: 0, refused: 0, error: 0 });
 
     const { invalidate } = await import('@/lib/invalidate');
     await invalidate({ type: 'key', id: 'k1' });

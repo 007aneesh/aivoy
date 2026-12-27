@@ -1,0 +1,31 @@
+import { notFound } from 'next/navigation';
+import { passwordSignIn } from '@aivoy/config';
+import { PageHeader, Section } from '@/components/ui';
+import { ownAuthEnabled } from '@/lib/auth/mode';
+import { ownAuthConfig } from '@/lib/auth/own';
+import { requireSession } from '@/lib/auth/session';
+import { ChangePassword, SignOutButtons } from './AccountControls';
+
+export const dynamic = 'force-dynamic';
+
+export default async function AccountPage() {
+  if (!ownAuthEnabled()) notFound();
+  const { user } = await requireSession();
+  return (
+    <div>
+      <PageHeader title="Your account" description={`Signed in as ${user.email}.`} />
+      <Section title="Sign out">
+        <div style={{ padding: 16 }}>
+          <SignOutButtons />
+        </div>
+      </Section>
+      {passwordSignIn(ownAuthConfig()) && (
+        <Section title="Change your password">
+          <div style={{ padding: 16 }}>
+            <ChangePassword />
+          </div>
+        </Section>
+      )}
+    </div>
+  );
+}

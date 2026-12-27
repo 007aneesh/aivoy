@@ -1,8 +1,12 @@
 import { SignIn } from '@clerk/nextjs';
 import { redirect } from 'next/navigation';
 import { isDevAuth } from '@/components/auth';
+import { OwnSignIn } from '@/components/OwnSignIn';
+import { ownAuthEnabled } from '@/lib/auth/mode';
 
-export default function SignInPage() {
+export const dynamic = 'force-dynamic';
+
+export default function SignInPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   // The dev auth provider signs everyone in; there is nothing to sign in to.
   if (isDevAuth()) redirect('/dashboard');
   return (
@@ -14,7 +18,7 @@ export default function SignInPage() {
         padding: 24,
       }}
     >
-      <SignIn />
+      {ownAuthEnabled() ? <OwnSignIn mode="sign-in" searchParams={searchParams} /> : <SignIn />}
     </main>
   );
 }

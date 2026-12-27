@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aivoy/auth": "workspace:*",
     "@aivoy/bus": "workspace:*",
     "@aivoy/config": "workspace:*",
     "@aivoy/container": "workspace:*",

@@ -25,6 +25,8 @@ export interface MaintenanceReport {
   v1RunsDeleted: number;
   sessionsDeleted: number;
   bucketsDeleted: number;
+  /** Expired console sessions and unfinished sign-ins (`@aivoy/auth`). */
+  signInsDeleted: number;
   /** Webhook signing secrets that were still readable in the database. */
   webhookSecretsEncrypted: number;
   /** Rows that fell outside every monthly partition. Should stay 0. */
@@ -35,7 +37,7 @@ export interface MaintenanceReport {
  * Partitions and retention for the runtime tables (migration 0007,
  * docs/architecture/m3-plan.md): keeps monthly partitions created ahead,
  * drops whole months past retention, and deletes expired conversations, v1
- * runs, sessions and idle rate-limit buckets in batches. Also encrypts webhook
+ * runs, chat and console sessions and idle rate-limit buckets in batches. Also encrypts webhook
  * signing secrets stored before migration 0010.
  */
 export class Maintenance {
@@ -96,6 +98,11 @@ export class Maintenance {
       () => sql`delete from rate_limit_buckets where key in (select key from rate_limit_buckets where updated_at < now() - interval '1 hour' limit ${BATCH}) returning key`,
     );
 
+    let signInsDeleted = 0;
+    for (const table of [sql`auth_sessions`, sql`auth_verifications`]) {
+      signInsDeleted += await batched(() => sql`delete from ${table} where id in (select id from ${table} where expires_at < now() limit ${BATCH}) returning id`);
+    }
+
     return {
       partitionsCreated: partitions.created,
       partitionsDropped: partitions.dropped,
@@ -103,6 +110,7 @@ export class Maintenance {
       v1RunsDeleted,
       sessionsDeleted,
       bucketsDeleted,
+      signInsDeleted,
       webhookSecretsEncrypted: await this.encryptWebhookSecrets(),
       defaultPartitionRows: partitions.defaultRows,
     };

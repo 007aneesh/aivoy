@@ -43,9 +43,17 @@ describe.skipIf(!TEST_DATABASE_URL)('Maintenance', () => {
     await database.db.insert(schema.rateLimitBuckets).values({ key: 'ip:old', tokens: 1, updatedAt: new Date(Date.now() - 2 * 3600 * 1000) });
     await database.db.insert(schema.rateLimitBuckets).values({ key: 'ip:live', tokens: 1 });
 
+    // Console sign-ins: one session and one unfinished GitHub sign-in ran out.
+    const [person] = await database.db.insert(schema.authUsers).values({ name: 'x', email: 'x@example.com' }).returning();
+    const [past, future] = [new Date(Date.now() - 1000), new Date(Date.now() + 3600 * 1000)];
+    await database.db.insert(schema.authSessions).values([past, future].map((expiresAt, i) => ({ userId: person!.id, token: `t${i}`, expiresAt })));
+    await database.db.insert(schema.authVerifications).values([past, future].map((expiresAt, i) => ({ identifier: `s${i}`, value: 'x', expiresAt })));
+
     const m = new Maintenance({ database, logger: silentLogger, keys: testKeys, retention: { conversationDays: 90, runStepsDays: 30 } });
     const report = await m.runOnce();
-    expect(report).toMatchObject({ conversationsDeleted: 1, v1RunsDeleted: 1, sessionsDeleted: 1, bucketsDeleted: 1, defaultPartitionRows: 0 });
+    expect((await database.db.select().from(schema.authSessions)).map((s) => s.token)).toEqual(['t1']);
+    expect((await database.db.select().from(schema.authVerifications)).map((v) => v.identifier)).toEqual(['s1']);
+    expect(report).toMatchObject({ conversationsDeleted: 1, v1RunsDeleted: 1, sessionsDeleted: 1, bucketsDeleted: 1, signInsDeleted: 2, defaultPartitionRows: 0 });
     expect(report!.partitionsDropped).toEqual(expect.arrayContaining(['messages_p2024_01', 'run_steps_p2024_01']));
     expect(await exists('messages_p2024_01')).toBe(false);
 

@@ -1,4 +1,5 @@
 import { startTelemetry } from '@aivoy/observability/telemetry';
+import { announceSignInMetrics } from './lib/auth/metrics';
 import { getContainer } from './lib/container';
 import { announceInvalidationMetrics } from './lib/invalidate';
 import { announceClientAddressMetrics } from './lib/runtimeProxy';
@@ -16,6 +17,7 @@ try {
   announceInvalidationMetrics();
   announceRuntimeProbeMetrics();
   announceClientAddressMetrics();
+  announceSignInMetrics();
 } catch (error) {
   console.error(`aivoy console failed to start:\n${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);

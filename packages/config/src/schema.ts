@@ -80,11 +80,32 @@ const DevAuthSchema = z.object({
   provider: z.literal('dev'),
 });
 
+const oauthClient = (name: string) =>
+  z.object({
+    clientId: z.string({ required_error: `AIVOY_${name}_CLIENT_ID is required when AIVOY_${name}_CLIENT_SECRET is set` }),
+    clientSecret: z.string({ required_error: `AIVOY_${name}_CLIENT_SECRET is required when AIVOY_${name}_CLIENT_ID is set` }),
+  });
+
+/** aivoy's own sign-in (`@aivoy/auth`): accounts and sessions in aivoy's database. */
+const OwnAuthSchema = z.object({
+  provider: z.literal('aivoy'),
+  github: oauthClient('GITHUB').optional(),
+  google: oauthClient('GOOGLE').optional(),
+  /** Unset: on only when neither GitHub nor Google is set up. See `passwordSignIn`. */
+  password: z.enum(['true', 'false'], { errorMap: () => ({ message: 'AIVOY_AUTH_PASSWORD must be true or false' }) }).optional(),
+  /** `invite`: a new account needs an open invite link or an address in `signUpEmails`. */
+  signUp: z.enum(['open', 'invite'], { errorMap: () => ({ message: "AIVOY_SIGN_UP must be 'open' or 'invite'" }) }).default('open'),
+  signUpEmails: z
+    .string()
+    .default('')
+    .transform((v) => v.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)),
+});
+
 export const AuthSchema = z.preprocess(
   (v) => (v && typeof v === 'object' && (v as { provider?: unknown }).provider === undefined ? { ...v, provider: 'clerk' } : v),
-  z.discriminatedUnion('provider', [ClerkAuthSchema, DevAuthSchema], {
+  z.discriminatedUnion('provider', [ClerkAuthSchema, OwnAuthSchema, DevAuthSchema], {
     errorMap: (issue, ctx) =>
-      issue.code === 'invalid_union_discriminator' ? { message: "AIVOY_AUTH_PROVIDER must be 'clerk' or 'dev'" } : { message: ctx.defaultError },
+      issue.code === 'invalid_union_discriminator' ? { message: "AIVOY_AUTH_PROVIDER must be 'aivoy', 'clerk' or 'dev'" } : { message: ctx.defaultError },
   }),
 );
 
@@ -199,9 +220,24 @@ export const ConfigSchema = ConfigObject.superRefine((c, ctx) => {
       message: "AIVOY_AUTH_PROVIDER=dev signs everyone in without a password and is refused when NODE_ENV=production",
     });
   }
+  if (c.auth.provider === 'aivoy' && !c.auth.github && !c.auth.google && c.auth.password === 'false') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['auth', 'password'],
+      message: 'nobody could sign in: AIVOY_AUTH_PASSWORD is false and neither GitHub nor Google is set up',
+    });
+  }
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
+export type AuthConfig = z.infer<typeof AuthSchema>;
+export type OwnAuthConfig = Extract<AuthConfig, { provider: 'aivoy' }>;
+
+/** Whether people sign in with an email address and a password. */
+export function passwordSignIn(auth: OwnAuthConfig): boolean {
+  return auth.password === undefined ? !auth.github && !auth.google : auth.password === 'true';
+}
+
 export type DatabaseConfig = z.infer<typeof DatabaseSchema>;
 export type TelemetryConfig = z.infer<typeof TelemetrySchema>;
 export type RuntimeConfig = z.infer<typeof RuntimeSchema>;

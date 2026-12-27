@@ -78,6 +78,13 @@
       "when": 1798310216791,
       "tag": "0010_v2_webhook_secret_encryption",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798353719087,
+      "tag": "0011_v2_own_sign_in",
+      "breakpoints": true
     }
   ]
 }

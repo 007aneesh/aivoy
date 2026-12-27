@@ -22,6 +22,11 @@ export function envToRaw(env: Env): Record<string, unknown> {
     const value = env[key];
     return value === undefined || value === '' ? undefined : value;
   };
+  const oauth = (name: string) => {
+    const clientId = v(`AIVOY_${name}_CLIENT_ID`);
+    const clientSecret = v(`AIVOY_${name}_CLIENT_SECRET`);
+    return clientId || clientSecret ? { clientId, clientSecret } : undefined;
+  };
   return {
     env: v('NODE_ENV'),
     database: {
@@ -45,6 +50,11 @@ export function envToRaw(env: Env): Record<string, unknown> {
       provider: v('AIVOY_AUTH_PROVIDER'),
       clerkSecretKey: v('CLERK_SECRET_KEY'),
       clerkPublishableKey: v('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'),
+      github: oauth('GITHUB'),
+      google: oauth('GOOGLE'),
+      password: v('AIVOY_AUTH_PASSWORD'),
+      signUp: v('AIVOY_SIGN_UP'),
+      signUpEmails: v('AIVOY_SIGN_UP_EMAILS'),
     },
     app: {
       publicUrl: v('NEXT_PUBLIC_APP_URL'),

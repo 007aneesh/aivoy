@@ -244,3 +244,11 @@ groups:
         annotations:
           summary: "The console could not publish {{ $labels.type }} cache invalidations"
           description: "Runtimes serve stale keys or settings for up to their cache TTL (30 s to 5 min). Check the bus: Postgres or Redis reachability from the console."
+
+      - alert: AivoySignInFailing
+        # Refusals (a wrong password, a cancelled sign-in) are the visitor's and are left out.
+        expr: sum(increase(aivoy_auth_requests_total{outcome="error"}[15m])) > 2
+        labels: { severity: critical }
+        annotations:
+          summary: "Signing in to the console fails"
+          description: "Look for auth.error and auth.failed in the console logs. Usual causes: the database is unreachable, or a GitHub or Google client secret expired or has the wrong callback address."

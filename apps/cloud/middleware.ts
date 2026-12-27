@@ -1,6 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
-import { devAuthEnabled } from './lib/auth/mode';
+import { devAuthEnabled, hasSessionCookie, ownAuthEnabled } from './lib/auth/mode';
 
 const isProtectedRoute = createRouteMatcher(['/dashboard(.*)', '/invite(.*)']);
 
@@ -33,9 +33,26 @@ const withClerk = clerkMiddleware(async (auth, req) => {
 /** `AIVOY_AUTH_PROVIDER=dev` skips Clerk so the console runs without a Clerk account. See lib/auth/mode.ts. */
 const devAuth = devAuthEnabled();
 
+/** Same value as INVITE_COOKIE in `@aivoy/auth`, which would pull a database driver into the edge bundle. */
+const INVITE_COOKIE = 'aivoy_invite';
+
+/** Sends visitors without a session to sign in. Pages and actions check the session itself (`requireSession`). */
+function withOwnAuth(req: NextRequest): NextResponse {
+  if (!isProtectedRoute(req) || hasSessionCookie(req.cookies)) return NextResponse.next();
+  const { pathname, search } = req.nextUrl;
+  const signIn = new URL('/sign-in', req.url);
+  signIn.searchParams.set('next', pathname + search);
+  const res = NextResponse.redirect(signIn);
+  // With sign-up by invitation, the link is what lets a new person in.
+  const invite = /^\/invite\/(inv_[\w-]+)$/.exec(pathname)?.[1];
+  if (invite) res.cookies.set(INVITE_COOKIE, invite, { httpOnly: true, sameSite: 'lax', secure: req.nextUrl.protocol === 'https:', path: '/api/auth', maxAge: 60 * 60 });
+  return res;
+}
+
 export default function middleware(req: NextRequest, event: NextFetchEvent) {
   if (isPublicEmbedRoute(req)) return embed(req);
   if (devAuth) return NextResponse.next();
+  if (ownAuthEnabled()) return withOwnAuth(req);
   return withClerk(req, event);
 }
 

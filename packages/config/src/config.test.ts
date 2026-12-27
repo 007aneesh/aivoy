@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConfigError, describeConfig, isLocalDatabaseUrl, loadConfig, loadEnvFiles, redactUrl } from './index';
+import { ConfigError, describeConfig, isLocalDatabaseUrl, loadConfig, loadEnvFiles, passwordSignIn, redactUrl } from './index';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
 
@@ -14,6 +14,38 @@ const fullEnv = {
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_x',
   NEXT_PUBLIC_APP_URL: 'https://aivoy.example.com',
 };
+
+describe("aivoy's own sign-in", () => {
+  const { CLERK_SECRET_KEY: _s, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: _p, ...rest } = fullEnv;
+  const load = (env: Record<string, string>) => {
+    const { auth } = loadConfig({ env: { ...rest, AIVOY_AUTH_PROVIDER: 'aivoy', ...env } });
+    if (auth.provider !== 'aivoy') throw new Error('wrong provider');
+    return auth;
+  };
+  const github = { AIVOY_GITHUB_CLIENT_ID: 'id', AIVOY_GITHUB_CLIENT_SECRET: 'gh-secret-value' };
+
+  it('needs no Clerk keys, and uses passwords only until GitHub or Google is set up', () => {
+    expect(passwordSignIn(load({}))).toBe(true);
+    expect(load({}).signUp).toBe('open');
+    expect(passwordSignIn(load(github))).toBe(false);
+    expect(passwordSignIn(load({ ...github, AIVOY_AUTH_PASSWORD: 'true' }))).toBe(true);
+  });
+
+  it('reads who may sign up', () => {
+    expect(load({ AIVOY_SIGN_UP: 'invite', AIVOY_SIGN_UP_EMAILS: ' Ada@Example.com, ,bob@example.com ' })).toMatchObject({ signUp: 'invite', signUpEmails: ['ada@example.com', 'bob@example.com'] });
+  });
+
+  it('refuses half a provider, a typo and a console nobody can sign in to', () => {
+    expect(() => load({ AIVOY_GOOGLE_CLIENT_ID: 'id' })).toThrow(/AIVOY_GOOGLE_CLIENT_SECRET is required/);
+    expect(() => load({ AIVOY_SIGN_UP: 'closed' })).toThrow(/AIVOY_SIGN_UP must be/);
+    expect(() => load({ AIVOY_AUTH_PASSWORD: 'no' })).toThrow(/AIVOY_AUTH_PASSWORD must be/);
+    expect(() => load({ AIVOY_AUTH_PASSWORD: 'false' })).toThrow(/nobody could sign in/);
+  });
+
+  it('keeps client secrets out of the startup log', () => {
+    expect(describeConfig(loadConfig({ env: { ...rest, AIVOY_AUTH_PROVIDER: 'aivoy', ...github } })).join('\n')).not.toContain('gh-secret-value');
+  });
+});
 
 describe('loadConfig', () => {
   it('maps env vars onto the nested config and applies defaults', () => {
@@ -65,7 +97,7 @@ describe('loadConfig', () => {
     const dev = loadConfig({ env: { ...noClerk, NODE_ENV: 'development', AIVOY_AUTH_PROVIDER: 'dev' } });
     expect(dev.auth.provider).toBe('dev');
     expect(() => loadConfig({ env: { ...noClerk, AIVOY_AUTH_PROVIDER: 'dev' } })).toThrow(/refused when NODE_ENV=production/);
-    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'okta' } })).toThrow(/must be 'clerk' or 'dev'/);
+    expect(() => loadConfig({ env: { ...fullEnv, AIVOY_AUTH_PROVIDER: 'okta' } })).toThrow(/must be 'aivoy', 'clerk' or 'dev'/);
     expect(loadConfig({ env: fullEnv }).auth.provider).toBe('clerk');
   });
 

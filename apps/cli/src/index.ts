@@ -5,6 +5,7 @@ import { doctor } from './commands/doctor';
 import { init } from './commands/init';
 import { migrate } from './commands/migrate';
 import { secrets } from './commands/secrets';
+import { users } from './commands/users';
 import { createOutput } from './ui';
 
 const HELP = `aivoy: set up, run and check an aivoy installation
@@ -29,6 +30,9 @@ Commands:
               Make webhook secrets readable again, before going back to a
               release that cannot read encrypted ones. Stop the runtime first.
                 --dry-run    report what would change without writing
+  users reset-password <email>
+              Give someone who forgot it a new password, shown once, and sign
+              them out everywhere. For AIVOY_AUTH_PROVIDER=aivoy.
 
 Options:
   -h, --help  Show this help
@@ -71,6 +75,8 @@ export async function main(argv: string[]): Promise<number> {
         return await doctor({ root, out });
       case 'secrets':
         return await secrets({ out, sub: positionals[1], dryRun: values['dry-run'] });
+      case 'users':
+        return await users({ out, sub: positionals[1], email: positionals[2] });
       default:
         out.status('fail', `unknown command "${command}"`, 'run `aivoy --help`');
         return 64;

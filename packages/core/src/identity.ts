@@ -2,7 +2,7 @@ import type { Role } from './rbac';
 
 /** Who is signed in, as reported by the authentication provider. */
 export interface Identity {
-  /** `clerk`, `dev`, later `better-auth`. */
+  /** `aivoy`, `clerk` or `dev`. */
   provider: string;
   /** Stable user id within the provider. */
   subject: string;

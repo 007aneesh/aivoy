@@ -1,6 +1,6 @@
 import 'server-only';
 import type { AuthProvider, Identity } from '@aivoy/core';
-import { devAuthEnabled } from './mode';
+import { devAuthEnabled, ownAuthEnabled } from './mode';
 
 /** The single local user the dev provider signs everyone in as. */
 export const DEV_IDENTITY: Identity = {
@@ -42,6 +42,16 @@ export const clerkAuthProvider: AuthProvider = {
   },
 };
 
+export const ownAuthProvider: AuthProvider = {
+  name: 'aivoy',
+  async currentIdentity() {
+    const [{ headers }, { getOwnAuth }] = await Promise.all([import('next/headers'), import('./own')]);
+    const user = await getOwnAuth().currentUser(await headers());
+    return user && { provider: 'aivoy', subject: user.id, email: user.email, name: user.name, legacyOrg: null };
+  },
+};
+
 export function getAuthProvider(): AuthProvider {
+  if (ownAuthEnabled()) return ownAuthProvider;
   return devAuthEnabled() ? devAuthProvider : clerkAuthProvider;
 }

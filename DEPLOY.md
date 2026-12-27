@@ -29,6 +29,10 @@ Every process reads the same variables. `.env.example` documents each one.
 | `REDIS_URL` | no | When set, runtime instances notify each other through Redis pub/sub instead of Postgres `LISTEN/NOTIFY`, and rate-limit buckets live in Redis instead of an unlogged Postgres table. The console must use the same value: it publishes cache invalidations on the same channel. |
 | `AIVOY_SESSION_MAX_HOURS` | no | How long a chat session can be refreshed after it starts. Default 24. |
 | `AIVOY_TRUST_PROXY` | no | Number of proxies in front of this service that append to `X-Forwarded-For`. The console and the runtime each count their own. Default 0 (1 for a console on Vercel): the header is ignored. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. See [Client addresses](#client-addresses). |
+| `AIVOY_AUTH_PROVIDER` | no | Who signs people in to the console: `clerk` (default), `aivoy` ([aivoy's own sign-in](#sign-in-without-clerk)) or `dev` (local only). |
+| `AIVOY_GITHUB_CLIENT_ID`, `_SECRET`; `AIVOY_GOOGLE_CLIENT_ID`, `_SECRET` | with `aivoy` | Sign-in with GitHub and Google. Set both values of a pair. |
+| `AIVOY_AUTH_PASSWORD` | no | `true` or `false`. Sign-in with an email address and a password. On by default only without GitHub and Google. |
+| `AIVOY_SIGN_UP`, `AIVOY_SIGN_UP_EMAILS` | no | `open` (default) lets anyone create an account. `invite` needs an invite link, or an address on the comma-separated list, checked by GitHub or Google. |
 | `AIVOY_WEBHOOK_ALLOW_PRIVATE` | no | `true` lets tool webhooks reach private and loopback addresses. Default off. Anyone who can edit tools could then read what the runtime can reach. Set it on the console and the runtime. |
 | `AIVOY_LIMIT_*` | no | Instance rate-limit defaults: `IP_PER_MIN` (60), `SESSION_PER_MIN` (20), `MESSAGES_PER_SESSION` (200), `KEY_SESSIONS_PER_MIN` (120), `KEY_PER_MIN` (600), `ORG_PER_MIN` (1200), `ORG_CONCURRENT_RUNS` (100). Keys and organizations override them in the console. |
 | `AIVOY_CONVERSATION_RETENTION_DAYS` | no | Conversations, their messages and v1 runs older than this are deleted. Default 90. |
@@ -43,6 +47,18 @@ Every process reads the same variables. `.env.example` documents each one.
 The runtime and the worker need `DATABASE_URL` and `AIVOY_MASTER_KEY` (it decrypts provider keys), but no Clerk keys or `NEXT_PUBLIC_*` values.
 
 Configuration is validated when a process starts. A missing or invalid value stops it with every problem listed. Run `aivoy doctor` (or the image's `doctor` role) to check a deployment's configuration and dependencies.
+
+## Sign-in without Clerk
+
+Set `AIVOY_AUTH_PROVIDER=aivoy` on the console. Accounts and sessions then live in aivoy's own database, and Clerk's keys are not needed at runtime. The image build still asks for `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` until Clerk is removed.
+
+- **GitHub:** Settings > Developer settings > OAuth Apps > New. Set the callback URL to `https://YOUR-CONSOLE/api/auth/callback/github`.
+- **Google:** Google Cloud console > APIs & Services > Credentials > Create OAuth client ID, type Web application. Set the redirect URI to `https://YOUR-CONSOLE/api/auth/callback/google`. The consent screen needs only the `email`, `profile` and `openid` scopes. Publish the app, or only its test users can sign in.
+- **Passwords** need neither. aivoy sends no email: if someone forgets theirs, run `pnpm aivoy users reset-password person@example.com` (or the image's `cli` role). It prints a new password once and signs them out everywhere.
+- **Invited people only:** set `AIVOY_SIGN_UP=invite`. For the first account, list your own address in `AIVOY_SIGN_UP_EMAILS` and sign in with GitHub or Google. With passwords, create the first account while sign-up is open, then change it.
+- **Set `AIVOY_TRUST_PROXY`** correctly. Otherwise all visitors share one limit of 20 sign-in attempts a minute.
+- **People who used Clerk** get a new account and do not see their old organizations. Do not switch a console with users yet; moving them comes next ([plan](./docs/architecture/own-sign-in-plan.md)).
+- **A new `AIVOY_MASTER_KEY`** signs everyone out.
 
 ## Docker
 
@@ -239,6 +255,7 @@ Each process reports the counters behind the most sensitive alerts as 0 when it 
 | `AivoyClientAddressUnverified` | warning | The runtime refused addresses that were not signed with its master key. Check that the console and the runtime have the same `AIVOY_MASTER_KEY` and correct clocks. If they do, someone is sending forged headers, which has no effect. |
 | `AivoyClientAddressUnknown` | warning | `AIVOY_TRUST_PROXY` on the console is higher than the number of proxies in front of it. |
 | `AivoyRuntimeNotWaking` | critical | The console asked for minutes and the runtime never answered; visitors see an error. Check the runtime service and `AIVOY_RUNTIME_URL`. See `runtime.not_ready` in the console's logs. The console pushes this metric over OTLP, so it needs a collector. |
+| `AivoySignInFailing` | critical | Signing in to the console fails for reasons of ours. Look for `auth.error` and `auth.failed` in the console's logs. Check the database, and that the GitHub and Google client secrets and callback addresses are right. Pushed over OTLP, so it needs a collector. |
 | `AivoyCacheInvalidationFailing` | warning | The console could not tell runtimes about a change; they serve the old value until their cache expires (at most 5 minutes). Check the bus. |
 | `AivoyWorkerDown` | critical | Uploads and crawls wait. Check the process, `/api/health` and its logs. |
 | `AivoyEmbeddingCredentialRejected` | critical | A provider refused the key a collection uses. Fix it, then press Try again on the failed documents. Until then answers use keyword search only. |
