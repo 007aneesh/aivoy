@@ -31,7 +31,7 @@ export function Chat() {
 }
 ```
 
-`V2Client` is not in 0.1.2 or earlier. It talks to the aivoy server's v2 protocol: the server keeps the conversation, answers show their sources, and a dropped connection resumes where it stopped.
+`V2Client` needs version 0.2.0 or newer. It talks to the aivoy server's v2 protocol: the server keeps the conversation, answers show their sources, and a dropped connection resumes where it stopped.
 
 For signed-in visitors, pass `getUserToken`, a function that returns a [token your server signed](https://aivoy.vercel.app/docs/visitors). Call `client.identify()` after someone signs in and `client.logout()` when they sign out.
 
