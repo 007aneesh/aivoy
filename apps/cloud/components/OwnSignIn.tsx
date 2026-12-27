@@ -1,6 +1,5 @@
 import 'server-only';
 import { redirect } from 'next/navigation';
-import { passwordSignIn } from '@aivoy/config';
 import { safeReturnPath } from '@/lib/auth/mode';
 import { getOwnAuth, ownAuthConfig } from '@/lib/auth/own';
 import { headers } from 'next/headers';
@@ -19,7 +18,6 @@ export async function OwnSignIn({ mode, searchParams }: { mode: 'sign-in' | 'sig
     <SignInForm
       mode={mode}
       providers={[...(config.github ? (['github'] as const) : []), ...(config.google ? (['google'] as const) : [])]}
-      password={passwordSignIn(config)}
       next={next}
       errorCode={one('error')}
     />

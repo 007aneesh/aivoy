@@ -1,5 +1,5 @@
 import { hkdfSync } from 'node:crypto';
-import { isLocalDatabaseUrl, passwordSignIn, type DatabaseConfig, type OwnAuthConfig } from '@aivoy/config';
+import { isLocalDatabaseUrl, type DatabaseConfig, type OwnAuthConfig } from '@aivoy/config';
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { Pool } from 'pg';
@@ -85,7 +85,7 @@ export function createAuth(opts: AuthOptions) {
       ipAddress: { disableIpTracking: true },
     },
     logger: { level: 'error', log: (_level, message, ...details) => opts.onError?.(message, details) },
-    emailAndPassword: { enabled: passwordSignIn(config), minPasswordLength: MIN_PASSWORD_LENGTH, maxPasswordLength: 128 },
+    emailAndPassword: { enabled: true, minPasswordLength: MIN_PASSWORD_LENGTH, maxPasswordLength: 128 },
     socialProviders: {
       ...(config.github ? { github: config.github } : {}),
       ...(config.google ? { google: { ...config.google, prompt: 'select_account' as const } } : {}),
@@ -140,6 +140,11 @@ export function createAuth(opts: AuthOptions) {
     async currentUser(headers: Headers): Promise<{ id: string; email: string; name: string | null } | null> {
       const found = await auth.api.getSession({ headers });
       return found && { id: found.user.id, email: found.user.email, name: found.user.name || null };
+    },
+    /** Whether the signed-in person has a password, and not only GitHub or Google. */
+    async hasPassword(headers: Headers): Promise<boolean> {
+      if (!(await auth.api.getSession({ headers }))) return false;
+      return (await auth.api.listUserAccounts({ headers })).some((a) => a.providerId === 'credential');
     },
     close: () => pool.end(),
   };

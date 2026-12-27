@@ -20,7 +20,7 @@ A command to move Clerk users was planned and dropped: v1 has only test users (r
 | Question | Decision |
 |---|---|
 | Library | **better-auth**, pinned to an exact version. We do not write password and session code ourselves. |
-| Ways in | **GitHub and Google** on the hosted console. **Email and password** where neither is set up, or with `AIVOY_AUTH_PASSWORD=true`. |
+| Ways in | **Email and password** always. **GitHub and Google** next to it, where set up. |
 | Forgotten passwords | aivoy sends no email. `aivoy users reset-password` prints a new password. |
 | Who may sign up | `AIVOY_SIGN_UP=open` (default) or `invite`: an open invite link, or an address in `AIVOY_SIGN_UP_EMAILS` that GitHub or Google has checked. |
 | Clerk | Removed in part 2. `AIVOY_AUTH_PROVIDER=clerk` stops the console with a message. This replaces ADR 0004's plan to keep it as an adapter. |

@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { passwordSignIn } from '@aivoy/config';
+import { headers } from 'next/headers';
 import { PageHeader, Section } from '@/components/ui';
 import { devAuthEnabled } from '@/lib/auth/mode';
-import { ownAuthConfig } from '@/lib/auth/own';
+import { getOwnAuth } from '@/lib/auth/own';
 import { requireSession } from '@/lib/auth/session';
 import { ChangePassword, SignOutButtons } from './AccountControls';
 
@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic';
 export default async function AccountPage() {
   if (devAuthEnabled()) notFound();
   const { user } = await requireSession();
+  const hasPassword = await getOwnAuth().hasPassword(await headers());
   return (
     <div>
       <PageHeader title="Your account" description={`Signed in as ${user.email}.`} />
@@ -21,7 +22,7 @@ export default async function AccountPage() {
           <SignOutButtons />
         </div>
       </Section>
-      {passwordSignIn(ownAuthConfig()) && (
+      {hasPassword && (
         <Section title="Change your password">
           <div style={{ padding: 16 }}>
             <ChangePassword />

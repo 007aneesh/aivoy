@@ -104,7 +104,7 @@ describe.skipIf(!TEST_DATABASE_URL)('serveAuth', () => {
     target.pathname = `/${row!.name}`;
     holder.container = {
       config: {
-        auth: { provider: 'aivoy', password: 'true', signUp: 'invite', signUpEmails: [] },
+        auth: { provider: 'aivoy', signUp: 'invite', signUpEmails: [] },
         database: { url: target.toString(), ssl: 'auto' },
         secrets: { masterKey },
         app: { publicUrl: 'https://console.test' },

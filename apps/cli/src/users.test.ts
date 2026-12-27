@@ -55,7 +55,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('aivoy users reset-password', ()
     const password = /shown once\s+(\S+)/.exec(c.text())![1]!;
     expect(password).toHaveLength(20);
 
-    const auth = createAuth({ auth: { provider: 'aivoy', password: 'true', signUp: 'open', signUpEmails: [] }, database: { url, ssl: 'auto' }, masterKey: Buffer.alloc(32, 1).toString('base64'), origin: 'https://console.test', isOpenInvite: async () => false });
+    const auth = createAuth({ auth: { provider: 'aivoy', signUp: 'open', signUpEmails: [] }, database: { url, ssl: 'auto' }, masterKey: Buffer.alloc(32, 1).toString('base64'), origin: 'https://console.test', isOpenInvite: async () => false });
     const signIn = async (pw: string) =>
       (await auth.handler(new Request('https://console.test/api/auth/sign-in/email', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://console.test' }, body: JSON.stringify({ email: 'ada@example.com', password: pw }) }))).status;
     try {

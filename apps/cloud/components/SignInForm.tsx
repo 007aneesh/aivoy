@@ -10,13 +10,12 @@ const NAMES = { github: 'GitHub', google: 'Google' } as const;
 export interface SignInFormProps {
   mode: 'sign-in' | 'sign-up';
   providers: (keyof typeof NAMES)[];
-  password: boolean;
   /** A path on this console. */
   next: string;
   errorCode: string | null;
 }
 
-export function SignInForm({ mode, providers, password, next, errorCode }: SignInFormProps) {
+export function SignInForm({ mode, providers, next, errorCode }: SignInFormProps) {
   const [error, setError] = useState(errorCode ? signInMessage(errorCode) : null);
   const [pending, setPending] = useState(false);
   const signingUp = mode === 'sign-up';
@@ -52,33 +51,32 @@ export function SignInForm({ mode, providers, password, next, errorCode }: SignI
           Continue with {NAMES[id]}
         </Button>
       ))}
-      {password && (
-        <form onSubmit={submit} className="stack">
-          {signingUp && (
-            <label className="field">
-              <span className="field-label">Name</span>
-              <input className="input" name="name" required maxLength={80} autoComplete="name" />
-            </label>
-          )}
+      {providers.length > 0 && <p className="auth-or">or</p>}
+      <form onSubmit={submit} className="stack">
+        {signingUp && (
           <label className="field">
-            <span className="field-label">Email</span>
-            <input className="input" name="email" type="email" required autoComplete="email" />
+            <span className="field-label">Name</span>
+            <input className="input" name="name" required maxLength={80} autoComplete="name" />
           </label>
-          <label className="field">
-            <span className="field-label">Password</span>
-            <input className="input" name="password" type="password" required minLength={signingUp ? 12 : undefined} maxLength={128} autoComplete={signingUp ? 'new-password' : 'current-password'} />
-            {signingUp && <span className="field-hint">At least 12 characters.</span>}
-          </label>
-          <Button type="submit" disabled={pending}>
-            {pending ? 'One moment…' : signingUp ? 'Create account' : 'Sign in'}
-          </Button>
-          <p className="muted text-sm" style={{ margin: 0 }}>
-            {signingUp ? 'Have an account? ' : 'New here? '}
-            <Link href={other}>{signingUp ? 'Sign in' : 'Create an account'}</Link>
-          </p>
-          {!signingUp && <p className="muted text-sm" style={{ margin: 0 }}>Forgot your password? Ask the person who runs this console to reset it.</p>}
-        </form>
-      )}
+        )}
+        <label className="field">
+          <span className="field-label">Email</span>
+          <input className="input" name="email" type="email" required autoComplete="email" />
+        </label>
+        <label className="field">
+          <span className="field-label">Password</span>
+          <input className="input" name="password" type="password" required minLength={signingUp ? 12 : undefined} maxLength={128} autoComplete={signingUp ? 'new-password' : 'current-password'} />
+          {signingUp && <span className="field-hint">At least 12 characters.</span>}
+        </label>
+        <Button type="submit" disabled={pending}>
+          {pending ? 'One moment…' : signingUp ? 'Create account' : 'Sign in'}
+        </Button>
+        <p className="muted text-sm" style={{ margin: 0 }}>
+          {signingUp ? 'Have an account? ' : 'New here? '}
+          <Link href={other}>{signingUp ? 'Sign in' : 'Create an account'}</Link>
+        </p>
+        {!signingUp && <p className="muted text-sm" style={{ margin: 0 }}>Forgot your password? Ask the person who runs this console to reset it.</p>}
+      </form>
     </div>
   );
 }

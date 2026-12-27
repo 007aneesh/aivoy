@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConfigError, describeConfig, isLocalDatabaseUrl, loadConfig, loadEnvFiles, passwordSignIn, redactUrl } from './index';
+import { ConfigError, describeConfig, isLocalDatabaseUrl, loadConfig, loadEnvFiles, redactUrl } from './index';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
 
@@ -21,22 +21,17 @@ describe("aivoy's own sign-in", () => {
   };
   const github = { AIVOY_GITHUB_CLIENT_ID: 'id', AIVOY_GITHUB_CLIENT_SECRET: 'gh-secret-value' };
 
-  it('is the default, and uses passwords only until GitHub or Google is set up', () => {
-    expect(passwordSignIn(load({}))).toBe(true);
-    expect(load({}).signUp).toBe('open');
-    expect(passwordSignIn(load(github))).toBe(false);
-    expect(passwordSignIn(load({ ...github, AIVOY_AUTH_PASSWORD: 'true' }))).toBe(true);
+  it('is the default, and lets anyone sign up', () => {
+    expect(load({})).toMatchObject({ provider: 'aivoy', signUp: 'open' });
   });
 
   it('reads who may sign up', () => {
     expect(load({ AIVOY_SIGN_UP: 'invite', AIVOY_SIGN_UP_EMAILS: ' Ada@Example.com, ,bob@example.com ' })).toMatchObject({ signUp: 'invite', signUpEmails: ['ada@example.com', 'bob@example.com'] });
   });
 
-  it('refuses half a provider, a typo and a console nobody can sign in to', () => {
+  it('refuses half a provider and a typo', () => {
     expect(() => load({ AIVOY_GOOGLE_CLIENT_ID: 'id' })).toThrow(/AIVOY_GOOGLE_CLIENT_SECRET is required/);
     expect(() => load({ AIVOY_SIGN_UP: 'closed' })).toThrow(/AIVOY_SIGN_UP must be/);
-    expect(() => load({ AIVOY_AUTH_PASSWORD: 'no' })).toThrow(/AIVOY_AUTH_PASSWORD must be/);
-    expect(() => load({ AIVOY_AUTH_PASSWORD: 'false' })).toThrow(/nobody could sign in/);
   });
 
   it('keeps client secrets out of the startup log', () => {

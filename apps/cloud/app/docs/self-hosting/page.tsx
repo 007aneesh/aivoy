@@ -52,7 +52,7 @@ pnpm aivoy dev     # Postgres, migrations, console, chat service and worker`}</C
         ]}
       />
       <Note warning>
-        Without sign-in settings, anyone who can open the console can create an account with a password. On a public address, set up GitHub or Google sign-in, or limit sign-up to invited people.
+        Without sign-in settings, anyone who can open the console can create an account with a password. GitHub and Google sign-in are added next to passwords. On a public address, limit sign-up to invited people unless anyone may join.
       </Note>
       <p>
         The <a href={GUIDE}>deployment guide</a> lists every setting. It covers Docker, Vercel with Neon, Render, sign-in, and going from v1 to v2.

@@ -12,4 +12,4 @@ export {
 } from './schema';
 export { ConfigError, envToRaw, findRepoRoot, loadConfig, loadEnvFiles, type Env } from './load';
 export { describeConfig, redactUrl } from './report';
-export { passwordSignIn, type AuthConfig, type OwnAuthConfig } from './schema';
+export { type AuthConfig, type OwnAuthConfig } from './schema';

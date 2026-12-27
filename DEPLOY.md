@@ -33,7 +33,6 @@ Every process reads the same variables. `.env.example` documents each one.
 | `AIVOY_TRUST_PROXY` | no | Number of proxies in front of this service that append to `X-Forwarded-For`. The console and the runtime each count their own. Default 0 (1 for a console on Vercel): the header is ignored. Set it to 1 behind one load balancer. Too high a value lets clients choose their own address. See [Client addresses](#client-addresses). |
 | `AIVOY_AUTH_PROVIDER` | no | `aivoy` (default) is [aivoy's own sign-in](#sign-in). `dev` signs everyone in as one local user; configuration rejects it when `NODE_ENV=production`. |
 | `AIVOY_GITHUB_CLIENT_ID`, `_SECRET`; `AIVOY_GOOGLE_CLIENT_ID`, `_SECRET` | no | Sign-in with GitHub and Google. Set both values of a pair. |
-| `AIVOY_AUTH_PASSWORD` | no | `true` or `false`. Sign-in with an email address and a password. On by default only without GitHub and Google. |
 | `AIVOY_SIGN_UP`, `AIVOY_SIGN_UP_EMAILS` | no | `open` (default) lets anyone create an account. `invite` needs an invite link, or an address on the comma-separated list, checked by GitHub or Google. |
 | `AIVOY_WEBHOOK_ALLOW_PRIVATE` | no | `true` lets tool webhooks reach private and loopback addresses. Default off. Anyone who can edit tools could then read what the runtime can reach. Set it on the console and the runtime. |
 | `AIVOY_LIMIT_*` | no | Instance rate-limit defaults: `IP_PER_MIN` (60), `SESSION_PER_MIN` (20), `MESSAGES_PER_SESSION` (200), `KEY_SESSIONS_PER_MIN` (120), `KEY_PER_MIN` (600), `ORG_PER_MIN` (1200), `ORG_CONCURRENT_RUNS` (100). Keys and organizations override them in the console. |
@@ -52,12 +51,12 @@ Configuration is validated when a process starts. A missing or invalid value sto
 
 ## Sign-in
 
-Accounts and sessions live in aivoy's own database. **With no settings, anyone who can open the console can create an account with a password.** On a public address, set up GitHub or Google, or limit sign-up to invited people.
+Accounts and sessions live in aivoy's own database. **With no settings, anyone who can open the console can create an account with a password.** GitHub and Google are added next to passwords; they do not replace them. On a public address, limit sign-up to invited people unless anyone may join.
 
 - **GitHub:** Settings > Developer settings > OAuth Apps > New. Set the callback URL to `https://YOUR-CONSOLE/api/auth/callback/github`.
 - **Google:** Google Cloud console > APIs & Services > Credentials > Create OAuth client ID, type Web application. Set the redirect URI to `https://YOUR-CONSOLE/api/auth/callback/google`. The consent screen needs only the `email`, `profile` and `openid` scopes. Publish the app, or only its test users can sign in.
-- **Passwords** need neither. aivoy sends no email: if someone forgets theirs, run `pnpm aivoy users reset-password person@example.com` (or the image's `cli` role). It prints a new password once and signs them out everywhere.
-- **Invited people only:** set `AIVOY_SIGN_UP=invite`. For the first account, list your own address in `AIVOY_SIGN_UP_EMAILS` and sign in with GitHub or Google. With passwords, create the first account while sign-up is open, then change it.
+- **Passwords** always work, with nothing to set up. aivoy sends no email, so it does not check addresses. If someone forgets theirs, run `pnpm aivoy users reset-password person@example.com` (or the image's `cli` role). It prints a new password once and signs them out everywhere.
+- **Invited people only:** set `AIVOY_SIGN_UP=invite`. For the first account, list your own address in `AIVOY_SIGN_UP_EMAILS` and sign in with GitHub or Google: a password does not prove that the address is yours. Without them, create the first account while sign-up is open, then change it.
 - **Set `AIVOY_TRUST_PROXY`** correctly. Otherwise all visitors share one limit of 20 sign-in attempts a minute.
 - **Clerk** is no longer supported, and `AIVOY_AUTH_PROVIDER=clerk` stops the console at startup. See [Upgrading from v1](#upgrading-from-v1).
 - **A new `AIVOY_MASTER_KEY`** signs everyone out.

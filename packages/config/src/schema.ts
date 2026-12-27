@@ -84,8 +84,6 @@ const OwnAuthSchema = z.object({
   provider: z.literal('aivoy'),
   github: oauthClient('GITHUB').optional(),
   google: oauthClient('GOOGLE').optional(),
-  /** Unset: on only when neither GitHub nor Google is set up. See `passwordSignIn`. */
-  password: z.enum(['true', 'false'], { errorMap: () => ({ message: 'AIVOY_AUTH_PASSWORD must be true or false' }) }).optional(),
   /** `invite`: a new account needs an open invite link or an address in `signUpEmails`. */
   signUp: z.enum(['open', 'invite'], { errorMap: () => ({ message: "AIVOY_SIGN_UP must be 'open' or 'invite'" }) }).default('open'),
   signUpEmails: z
@@ -213,23 +211,11 @@ export const ConfigSchema = ConfigObject.superRefine((c, ctx) => {
       message: "AIVOY_AUTH_PROVIDER=dev signs everyone in without a password and is refused when NODE_ENV=production",
     });
   }
-  if (c.auth.provider === 'aivoy' && !c.auth.github && !c.auth.google && c.auth.password === 'false') {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['auth', 'password'],
-      message: 'nobody could sign in: AIVOY_AUTH_PASSWORD is false and neither GitHub nor Google is set up',
-    });
-  }
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
 export type AuthConfig = z.infer<typeof AuthSchema>;
 export type OwnAuthConfig = Extract<AuthConfig, { provider: 'aivoy' }>;
-
-/** Whether people sign in with an email address and a password. */
-export function passwordSignIn(auth: OwnAuthConfig): boolean {
-  return auth.password === undefined ? !auth.github && !auth.google : auth.password === 'true';
-}
 
 export type DatabaseConfig = z.infer<typeof DatabaseSchema>;
 export type TelemetryConfig = z.infer<typeof TelemetrySchema>;

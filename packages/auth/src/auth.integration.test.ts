@@ -51,7 +51,7 @@ describe.skipIf(!TEST_DATABASE_URL)('own sign-in', () => {
 
   function make(auth: Partial<AuthOptions['auth']> = {}, over: Partial<AuthOptions> = {}): Auth {
     const made = createAuth({
-      auth: { provider: 'aivoy', password: 'true', signUp: 'open', signUpEmails: [], ...auth },
+      auth: { provider: 'aivoy', signUp: 'open', signUpEmails: [], ...auth },
       database: { url, ssl: 'auto' },
       masterKey,
       origin: ORIGIN,
@@ -181,7 +181,7 @@ describe.skipIf(!TEST_DATABASE_URL)('own sign-in', () => {
   });
 
   it('signs in with GitHub, again as the same person, and keeps none of its tokens', async () => {
-    const auth = make({ github, password: undefined });
+    const auth = make({ github });
     const first = await withGithub(auth, { id: 1, email: 'lin@example.com' }, { callbackURL: '/invite/abc' });
     expect(new URL(first.headers.get('location')!, ORIGIN).pathname).toBe('/invite/abc');
     expect(await who(auth, cookies(first))).toBe('lin@example.com');
@@ -193,10 +193,20 @@ describe.skipIf(!TEST_DATABASE_URL)('own sign-in', () => {
     expect(rows[0]).toMatchObject({ provider_id: 'github', account_id: '1', access_token: null, refresh_token: null, id_token: null });
   });
 
-  it('has no password sign-in once GitHub is set up, unless asked for', async () => {
-    const auth = make({ github, password: undefined });
-    expect((await post(auth, '/sign-in/email', { email: 'ada@example.com', password: PASSWORD })).status).toBe(400);
-    expect((await signUp(auth, 'new@example.com')).status).toBe(400);
+  it('offers passwords beside GitHub, and knows who has one', async () => {
+    const auth = make({ github });
+    const withPassword = await signUp(auth, 'both@example.com');
+    expect(withPassword.status).toBe(200);
+    expect(await auth.hasPassword(new Headers({ cookie: cookies(withPassword) }))).toBe(true);
+    const withoutPassword = await withGithub(auth, { id: 1, email: 'lin@example.com' });
+    expect(await auth.hasPassword(new Headers({ cookie: cookies(withoutPassword) }))).toBe(false);
+    expect(await auth.hasPassword(new Headers())).toBe(false);
+  });
+
+  it('does not let a password claim an address on the sign-up list', async () => {
+    const auth = make({ github, signUp: 'invite', signUpEmails: ['listed@example.com'] });
+    expect((await signUp(auth, 'listed@example.com')).status).toBe(403);
+    expect(cookies(await withGithub(auth, { id: 77, email: 'listed@example.com' }))).toContain('session_token');
   });
 
   it('never joins a GitHub account to an existing account with the same address', async () => {

@@ -50,7 +50,6 @@ export function envToRaw(env: Env): Record<string, unknown> {
       provider: v('AIVOY_AUTH_PROVIDER'),
       github: oauth('GITHUB'),
       google: oauth('GOOGLE'),
-      password: v('AIVOY_AUTH_PASSWORD'),
       signUp: v('AIVOY_SIGN_UP'),
       signUpEmails: v('AIVOY_SIGN_UP_EMAILS'),
     },
