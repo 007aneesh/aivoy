@@ -45,6 +45,9 @@ export default function Assistant() {
         ]}
       />
       <p>
+        Each account starts with the suggested model. To use another, choose <b>Change model</b> and pick one from the provider’s own list. Try it in the Playground; visitors get it after you publish.
+      </p>
+      <p>
         The last column is about finding passages in your content, which needs an embedding model. An assistant that answers with Anthropic can use a second key, such as a Gemini key, for its knowledge.
       </p>
       <p>

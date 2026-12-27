@@ -67,6 +67,19 @@ export async function listCredentials(db: DbOrTx, actor: ServiceActor) {
     .orderBy(desc(schema.providerCredentials.createdAt));
 }
 
+/** The draft uses the new model at once. Published versions keep theirs until someone publishes again. */
+export async function changeModel(db: Db, actor: ServiceActor, id: string, model: string): Promise<void> {
+  can(actor, 'credentials.manage');
+  await db.transaction(async (tx) => {
+    const mine = and(eq(schema.providerCredentials.id, id), eq(schema.providerCredentials.organizationId, actor.organizationId));
+    const [row] = await tx.select({ label: schema.providerCredentials.label, model: schema.providerCredentials.model }).from(schema.providerCredentials).where(mine).for('update');
+    if (!row) throw new ServiceError('Credential not found.', 404);
+    if (row.model === model) return;
+    await tx.update(schema.providerCredentials).set({ model }).where(mine);
+    await recordAudit(tx, actor, { action: 'credential.model_changed', targetType: 'credential', targetId: id, metadata: { label: row.label, from: row.model, to: model } });
+  });
+}
+
 /** Refused while a live environment's version or a knowledge collection uses the credential. */
 export async function deleteCredential(db: Db, actor: ServiceActor, id: string): Promise<void> {
   can(actor, 'credentials.manage');
