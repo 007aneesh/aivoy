@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Animations stop for visitors who ask their system for less motion.
 
 ### Fixed
+- Bold text in an answer shows as bold, not as `**asterisks**`.
 - The message box has a label for screen readers.
 - A restored conversation skips message parts this version does not know, instead of showing them as a failed tool.
 

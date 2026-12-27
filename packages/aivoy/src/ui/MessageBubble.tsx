@@ -43,7 +43,7 @@ export function MessageBubble({ message, waking = false }: { message: Message; w
           if (part.kind === 'text') {
             return (
               <div key={i} className="aivoy-msg__text">
-                <CitedText text={part.text} citations={part.citations} />
+                {isUser ? part.text : <CitedText text={part.text} citations={part.citations} />}
                 {message.pending && i === message.parts.length - 1 && (
                   <span className="aivoy-msg__caret" aria-hidden />
                 )}

@@ -285,6 +285,7 @@
   border-radius: 16px 16px 5px 16px;
 }
 .aivoy-msg__text { white-space: pre-wrap; word-wrap: break-word; }
+.aivoy-msg__text strong { font-weight: 600; }
 .aivoy-msg__caret {
   display: inline-block;
   width: 7px; height: 1em;
