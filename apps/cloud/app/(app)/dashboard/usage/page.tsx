@@ -1,9 +1,11 @@
+import type { Metadata } from 'next';
 import { requireSession } from '@/lib/auth/session';
 import { can } from '@/lib/services';
 import { loadUsage } from '@/lib/usage';
 import { Badge, Empty, PageHeader, Section } from '@/components/ui';
 import { UsageChart } from './UsageChart';
 
+export const metadata: Metadata = { title: 'Usage' };
 export const dynamic = 'force-dynamic';
 
 export default async function UsagePage() {

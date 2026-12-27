@@ -71,7 +71,7 @@ export function WebhookSecretPanel() {
         </div>
       </details>
 
-      {error && <p style={{ color: '#b91c1c', fontSize: 12, margin: 0 }}>{error}</p>}
+      {error && <p style={{ color: 'var(--danger)', fontSize: 12, margin: 0 }}>{error}</p>}
     </div>
   );
 }

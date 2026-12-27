@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, CopyButton } from '@/components/ui';
+import { LocalTime } from '@/components/LocalTime';
+import { Button, CopyButton, keepInput } from '@/components/ui';
 import { changeRoleAction, createInviteAction } from './actions';
 
 const ROLE_HELP: Record<string, string> = {
@@ -44,7 +45,7 @@ export function RoleSelect({ userId, role, roles, disabled }: { userId: string; 
           </option>
         ))}
       </select>
-      {error && <span role="alert" style={{ color: '#b91c1c', fontSize: 12, maxWidth: 260 }}>{error}</span>}
+      {error && <span role="alert" style={{ color: 'var(--danger)', fontSize: 12, maxWidth: 260 }}>{error}</span>}
     </span>
   );
 }
@@ -58,15 +59,14 @@ export function InviteForm({ roles }: { roles: readonly string[] }) {
     <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <form
         style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
-        action={(fd) =>
+        onSubmit={keepInput((fd) =>
           startTransition(async () => {
             setError(null);
             setLink(null);
             const res = await createInviteAction(fd);
             if (res.ok) setLink(res.data);
             else setError(res.error);
-          })
-        }
+          }))}
       >
         <label htmlFor="invite-role" className="text-sm">Role</label>
         <select id="invite-role" name="role" defaultValue="editor" style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'inherit', fontSize: 13 }}>
@@ -82,14 +82,14 @@ export function InviteForm({ roles }: { roles: readonly string[] }) {
       </form>
       {link && (
         <div className="card" style={{ padding: 12, fontSize: 13 }} role="status">
-          <div style={{ marginBottom: 6 }}>Send this link to the person you are inviting. It works once and expires {new Date(link.expiresAt).toLocaleString()}. It will not be shown again.</div>
+          <div style={{ marginBottom: 6 }}>Send this link to the person you are inviting. It works once and expires <LocalTime at={link.expiresAt} />. It will not be shown again.</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <code className="code" style={{ wordBreak: 'break-all' }}>{link.url}</code>
             <CopyButton text={link.url} label="Copy link" />
           </div>
         </div>
       )}
-      {error && <p role="alert" style={{ color: '#b91c1c', fontSize: 12, margin: 0 }}>{error}</p>}
+      {error && <p role="alert" style={{ color: 'var(--danger)', fontSize: 12, margin: 0 }}>{error}</p>}
     </div>
   );
 }

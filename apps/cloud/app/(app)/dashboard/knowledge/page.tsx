@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { authorize } from '@aivoy/core';
 import { canEmbed, DEFAULT_EMBEDDING_MODEL } from '@aivoy/llm';
 import Link from 'next/link';
@@ -8,6 +9,7 @@ import { getContainer } from '@/lib/container';
 import { listCollections, listCredentials } from '@/lib/services';
 import { CollectionForm } from './CollectionForm';
 
+export const metadata: Metadata = { title: 'Knowledge' };
 export const dynamic = 'force-dynamic';
 
 export default async function KnowledgePage() {
@@ -19,7 +21,7 @@ export default async function KnowledgePage() {
 
   return (
     <div>
-      <PageHeader title="Knowledge" description="Documents and websites, split into passages and indexed for search. Changes are live as soon as a document is ready; no publish is needed." />
+      <PageHeader title="Knowledge" description="Your website and documents. The assistant answers from them and shows its sources. New content is live as soon as it is ready, without publishing." />
 
       <Section title="Collections">
         {collections.length === 0 ? (
@@ -42,7 +44,7 @@ export default async function KnowledgePage() {
         )}
       </Section>
 
-      <Section title="New collection" description="The embedding model turns passages into vectors for search. It cannot be changed later, because vectors of different models cannot be compared.">
+      <Section title="New collection" description="A collection holds content that belongs together, such as your help center. Its embedding model cannot be changed later.">
         <ReadOnly when={!canEdit} reason="your role cannot edit knowledge.">
           {usable.length ? (
             <CollectionForm credentials={usable} />

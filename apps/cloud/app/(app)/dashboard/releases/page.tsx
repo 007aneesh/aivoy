@@ -1,5 +1,7 @@
+import type { Metadata } from 'next';
 import { authorize, releaseActionFor } from '@aivoy/core';
 import { ActionButton } from '@/components/ActionButton';
+import { LocalTime } from '@/components/LocalTime';
 import { Badge, Empty, PageHeader, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
@@ -7,6 +9,7 @@ import { listReleases, listVersions, releaseStatus } from '@/lib/services';
 import { promoteAction, rollbackAction } from './actions';
 import { PublishForm } from './PublishForm';
 
+export const metadata: Metadata = { title: 'Releases' };
 export const dynamic = 'force-dynamic';
 
 const ACTION_LABEL = { publish: 'Published', promote: 'Promoted', rollback: 'Rolled back' } as const;
@@ -24,7 +27,7 @@ export default async function ReleasesPage() {
     <div>
       <PageHeader
         title="Releases"
-        description="Chat answers with the version each environment runs. Publishing saves the draft as a new immutable version. Promote moves Development's version to Production. Rollback takes effect on the next message."
+        description="Visitors get what Production runs. Publish to Development to test in the Playground, then promote that version to Production. You can go back to an older version at any time."
       />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12, marginBottom: 24 }}>
@@ -87,7 +90,7 @@ export default async function ReleasesPage() {
                 <tr key={v.id} style={{ borderTop: '1px solid var(--border)' }}>
                   <Td>
                     <strong>v{v.version}</strong>
-                    <div className="text-xs muted">{v.createdAt.toLocaleString()}</div>
+                    <div className="text-xs muted"><LocalTime at={v.createdAt} /></div>
                   </Td>
                   <Td>{v.note ?? <span className="muted">—</span>}</Td>
                   <Td className="text-xs">{v.createdByEmail ?? (v.createdBy ? 'deleted user' : 'migration')}</Td>
@@ -126,7 +129,7 @@ export default async function ReleasesPage() {
             <tbody>
               {releases.map((r) => (
                 <tr key={r.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <Td className="text-xs muted">{r.createdAt.toLocaleString()}</Td>
+                  <Td className="text-xs muted"><LocalTime at={r.createdAt} /></Td>
                   <Td>
                     {ACTION_LABEL[r.action]} <strong>{r.environment}</strong> to v{r.version}
                     {r.previousVersion != null && <span className="muted"> (was v{r.previousVersion})</span>}

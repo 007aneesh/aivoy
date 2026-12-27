@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { authorize } from '@aivoy/core';
 import { ReadOnly } from '@/components/ReleaseBanner';
 import { Empty, PageHeader, Section } from '@/components/ui';
@@ -8,6 +9,7 @@ import { AddTokenForm } from './AddTokenForm';
 import { IdentityKeys, type IdentityKeyViewModel } from './IdentityKeys';
 import { TokenRow, type TokenViewModel } from './TokenRow';
 
+export const metadata: Metadata = { title: 'Keys' };
 export const dynamic = 'force-dynamic';
 
 export default async function TokensPage() {
@@ -43,8 +45,8 @@ export default async function TokensPage() {
   return (
     <div>
       <PageHeader
-        title="Publishable keys"
-        description="Keys the embedded widget uses. Each key serves one environment's published version. The origin allowlist is enforced on every request."
+        title="Keys"
+        description="Each key connects the chat on your site to this organization. Open a key to copy the code for your site."
       />
 
       <Section title="Keys">
@@ -55,14 +57,14 @@ export default async function TokensPage() {
         )}
       </Section>
 
-      <Section title="Identity keys">
-        <IdentityKeys keys={identityKeys} canManage={canManage} />
-      </Section>
-
       <Section title="Create key">
         <ReadOnly when={!canManage} reason="only owners and admins manage keys.">
           <AddTokenForm />
         </ReadOnly>
+      </Section>
+
+      <Section title="Identity keys" description="Optional. Your server signs in visitors with one of these, so their chats follow them to other devices.">
+        <IdentityKeys keys={identityKeys} canManage={canManage} />
       </Section>
     </div>
   );

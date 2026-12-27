@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { authorize } from '@aivoy/core';
 import { ReadOnly, ReleaseBanner } from '@/components/ReleaseBanner';
 import { Empty, PageHeader, Section } from '@/components/ui';
@@ -8,6 +9,7 @@ import { ToolForm } from './ToolForm';
 import { ToolRow, type ToolViewModel } from './ToolRow';
 import { WebhookSecretPanel } from './WebhookSecretPanel';
 
+export const metadata: Metadata = { title: 'Tools' };
 export const dynamic = 'force-dynamic';
 
 export default async function ToolsPage() {
@@ -31,14 +33,14 @@ export default async function ToolsPage() {
     <div>
       <PageHeader
         title="Tools"
-        description="When the LLM calls a tool, aivoy POSTs the args to your webhook (HMAC-SHA256 signed). Whatever JSON you return is fed back into the conversation. Tool changes are part of the draft."
+        description="Let the assistant use live data, such as orders, stock or bookings. It sends a signed request to your server and answers with what you return. Visitors see changes after you publish them."
       />
 
       <ReleaseBanner environments={status.environments} />
 
       <Section
         title="Webhook signing secret"
-        description="One secret for every tool below. Adding a new tool requires zero new env vars on your server."
+        description="Your server uses it to check that a request really came from aivoy. All tools share it."
       >
         {canRotate ? (
           <WebhookSecretPanel />

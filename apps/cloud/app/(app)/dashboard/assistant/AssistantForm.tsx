@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { Button, Field, Input, keepInput, Select, Textarea } from '@/components/ui';
 import { unwrap } from '@/lib/action-result';
 import { providerPlaceholder } from '@/lib/default-provider';
 import { saveAssistant } from './actions';
@@ -35,14 +35,12 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
   const themePosition = (initial?.theme?.['position'] as string | undefined) ?? 'bottom-right';
 
   const [accent, setAccent] = useState(themeAccent);
-  // React resets the form after a save, and a menu goes back to the default it was created with.
-  // The keys below create it again when the saved value changes; without them, a second save would undo the first.
 
   return (
     <form
       className="form-grid"
       style={{ padding: 16 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd) =>
         startTransition(async () => {
           setError(null);
           setSaved(false);
@@ -53,16 +51,14 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to save');
           }
-        })
-      }
+        }))}
     >
       <div className="form-2col">
         <Field label="Assistant name" hint="Shown in the chat header.">
           <Input name="name" required defaultValue={initial?.name ?? 'Aivoy'} />
         </Field>
-        <Field label="Active provider" hint="Which LLM credential answers messages.">
+        <Field label="AI model" hint="Which connected model answers.">
           <Select
-            key={initial?.providerCredentialId ?? ''}
             name="providerCredentialId"
             defaultValue={initial?.providerCredentialId ?? ''}
             disabled={providers.length === 0}
@@ -95,8 +91,8 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
       </Field>
 
       <Field
-        label="Suggested prompts"
-        hint="One per line. Up to 8. Shown as quick-tap chips in the empty state."
+        label="Suggested questions"
+        hint="One per line, up to 8. Visitors can tap one to start."
       >
         <Textarea
           name="suggestedPrompts"
@@ -107,8 +103,8 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
       </Field>
 
       <Field
-        label="System prompt (optional)"
-        hint="Appended to the auto-generated identity prompt. Use this to set tone, persona, or domain rules."
+        label="Instructions"
+        hint="What it should know, how it should talk and what it must never do. Write it as you would brief a new colleague."
       >
         <Textarea
           name="systemPrompt"
@@ -139,7 +135,7 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
             ))}
           </fieldset>
           <Field label="When to search" hint="Automatic is more reliable and adds up to 4,000 input tokens to each message. The other option costs less when most messages need no documents.">
-            <Select key={initial?.knowledge?.mode ?? 'auto'} name="knowledgeMode" defaultValue={initial?.knowledge?.mode ?? 'auto'}>
+            <Select name="knowledgeMode" defaultValue={initial?.knowledge?.mode ?? 'auto'}>
               <option value="auto">Before every answer (automatic)</option>
               <option value="tool">When the model decides to</option>
             </Select>
@@ -192,7 +188,7 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
         </Field>
 
         <Field label="Color mode" hint="Match user's OS, or force one.">
-          <Select key={themeMode} name="themeMode" defaultValue={themeMode}>
+          <Select name="themeMode" defaultValue={themeMode}>
             <option value="auto">Auto (follow OS)</option>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
@@ -201,7 +197,7 @@ export function AssistantForm({ initial, providers, usedProviderId, collections 
       </div>
 
       <Field label="Launcher position" hint="Where the floating chat button sits on the page.">
-        <Select key={themePosition} name="themePosition" defaultValue={themePosition}>
+        <Select name="themePosition" defaultValue={themePosition}>
           <option value="bottom-right">Bottom right</option>
           <option value="bottom-left">Bottom left</option>
         </Select>

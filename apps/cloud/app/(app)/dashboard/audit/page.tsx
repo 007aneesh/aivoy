@@ -1,10 +1,13 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { authorize } from '@aivoy/core';
+import { LocalTime } from '@/components/LocalTime';
 import { Empty, PageHeader, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
 import { listAudit } from '@/lib/services';
 
+export const metadata: Metadata = { title: 'Audit log' };
 export const dynamic = 'force-dynamic';
 
 const PAGE = 50;
@@ -37,7 +40,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
               {entries.map((e) => (
                 <tr key={e.id} style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top' }}>
                   <Td>
-                    <span className="text-xs">{e.createdAt.toLocaleString()}</span>
+                    <span className="text-xs"><LocalTime at={e.createdAt} /></span>
                     {e.ip && <div className="text-xs muted">{e.ip}</div>}
                   </Td>
                   <Td>{e.actorLabel}</Td>

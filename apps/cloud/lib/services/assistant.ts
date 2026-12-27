@@ -52,10 +52,7 @@ async function resolveDraftCredential(db: DbOrTx, organizationId: string, prefer
     .select({ id: schema.providerCredentials.id, provider: schema.providerCredentials.provider, model: schema.providerCredentials.model, baseUrl: schema.providerCredentials.baseUrl })
     .from(schema.providerCredentials)
     .where(eq(schema.providerCredentials.organizationId, organizationId))
-    .orderBy(
-      preferredId ? desc(sql`${schema.providerCredentials.id} = ${preferredId}`) : asc(sql`1`),
-      desc(schema.providerCredentials.createdAt),
-    )
+    .orderBy(...(preferredId ? [desc(sql`${schema.providerCredentials.id} = ${preferredId}`)] : []), desc(schema.providerCredentials.createdAt))
     .limit(1);
   return rows[0] ?? null;
 }

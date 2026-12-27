@@ -6,16 +6,16 @@ import { usePathname } from 'next/navigation';
 type Item = { href: string; label: string; section?: string; needs?: 'audit' | 'usage' };
 
 const ALL_ITEMS: Item[] = [
-  { href: '/dashboard',            label: 'Overview',    section: 'BUILD' },
-  { href: '/dashboard/assistant',  label: 'Assistant' },
-  { href: '/dashboard/tools',      label: 'Tools' },
+  { href: '/dashboard',            label: 'Overview' },
+  { href: '/dashboard/playground', label: 'Playground' },
+  { href: '/dashboard/assistant',  label: 'Assistant',   section: 'Build' },
   { href: '/dashboard/knowledge',  label: 'Knowledge' },
-  { href: '/dashboard/providers',  label: 'Providers' },
-  { href: '/dashboard/releases',   label: 'Releases',    section: 'SHIP' },
+  { href: '/dashboard/tools',      label: 'Tools' },
+  { href: '/dashboard/providers',  label: 'AI models' },
+  { href: '/dashboard/releases',   label: 'Releases',    section: 'Launch' },
   { href: '/dashboard/tokens',     label: 'Keys' },
   { href: '/dashboard/limits',     label: 'Limits' },
-  { href: '/dashboard/playground', label: 'Playground' },
-  { href: '/dashboard/members',    label: 'Members',     section: 'ORGANIZATION' },
+  { href: '/dashboard/members',    label: 'Members',     section: 'Organization' },
   { href: '/dashboard/usage',      label: 'Usage',       needs: 'usage' },
   { href: '/dashboard/audit',      label: 'Audit log',   needs: 'audit' },
 ];
@@ -24,7 +24,7 @@ export function DashboardNav({ canReadAudit, canReadUsage }: { canReadAudit: boo
   const pathname = usePathname();
   const ITEMS = ALL_ITEMS.filter((i) => (i.needs === 'audit' ? canReadAudit : i.needs === 'usage' ? canReadUsage : true));
   return (
-    <nav style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <nav aria-label="Console" style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 1 }}>
       {ITEMS.map((item, idx) => {
         const isActive =
           item.href === '/dashboard'
@@ -36,10 +36,9 @@ export function DashboardNav({ canReadAudit, canReadUsage }: { canReadAudit: boo
             {showHeader && (
               <div
                 style={{
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: 600,
                   color: 'var(--muted)',
-                  letterSpacing: '0.08em',
                   padding: '14px 8px 4px',
                 }}
               >
@@ -48,13 +47,15 @@ export function DashboardNav({ canReadAudit, canReadUsage }: { canReadAudit: boo
             )}
             <Link
               href={item.href}
+              aria-current={isActive ? 'page' : undefined}
+              className="nav-link"
               style={{
                 display: 'block',
                 padding: '7px 10px',
                 borderRadius: 6,
                 fontSize: 13,
                 color: isActive ? 'var(--accent)' : 'var(--fg-soft)',
-                background: isActive ? 'var(--accent-soft)' : 'transparent',
+                background: isActive ? 'var(--accent-soft)' : undefined,
                 fontWeight: isActive ? 500 : 400,
                 textDecoration: 'none',
                 transition: 'background-color 120ms, color 120ms',

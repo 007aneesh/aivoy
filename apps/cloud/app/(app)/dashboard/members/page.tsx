@@ -1,5 +1,7 @@
+import type { Metadata } from 'next';
 import { authorize, ROLES } from '@aivoy/core';
 import { ActionButton } from '@/components/ActionButton';
+import { LocalTime } from '@/components/LocalTime';
 import { Badge, Empty, PageHeader, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { renameOrganizationAction } from '@/lib/console-actions';
@@ -9,6 +11,7 @@ import { removeMemberAction, revokeInviteAction } from './actions';
 import { InviteForm, RoleSelect } from './MemberControls';
 import { RenameForm } from './RenameForm';
 
+export const metadata: Metadata = { title: 'Members' };
 export const dynamic = 'force-dynamic';
 
 export default async function MembersPage() {
@@ -34,8 +37,12 @@ export default async function MembersPage() {
                   {m.name ?? m.email ?? 'Unnamed user'} {isSelf && <Badge>you</Badge>}
                 </div>
                 <div className="text-xs muted">
-                  {m.email} · joined {m.joinedAt.toLocaleDateString()}
-                  {m.lastSeenAt && ` · last seen ${m.lastSeenAt.toLocaleDateString()}`}
+                  {m.email} · joined <LocalTime at={m.joinedAt} dateOnly />
+                  {m.lastSeenAt && (
+                    <>
+                      {' '}· last seen <LocalTime at={m.lastSeenAt} dateOnly />
+                    </>
+                  )}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
@@ -74,7 +81,7 @@ export default async function MembersPage() {
               invites.map((i) => (
                 <div key={i.id} className="row-between" style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
                   <span className="text-sm">
-                    <Badge>{i.role}</Badge> created {i.createdAt.toLocaleString()} · expires {i.expiresAt.toLocaleString()}
+                    <Badge>{i.role}</Badge> created <LocalTime at={i.createdAt} /> · expires <LocalTime at={i.expiresAt} />
                   </span>
                   <ActionButton action={revokeInviteAction} fields={{ id: i.id }} variant="ghost">
                     Revoke

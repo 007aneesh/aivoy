@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, keepInput } from '@/components/ui';
 import type { OrganizationLimitsInput } from '@/lib/services/limits';
 import { saveOrganizationLimits } from './actions';
 
@@ -14,16 +14,15 @@ export function LimitsForm({ values, defaults, canManage }: { values: Organizati
   return (
     <form
       style={{ padding: 16 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd) =>
         startTransition(async () => {
           setMessage(null);
           const res = await saveOrganizationLimits(fd);
           setMessage(res.ok ? { ok: true, text: 'Saved. Every runtime applies the new limits within a few seconds.' } : { ok: false, text: res.error });
-        })
-      }
+        }))}
     >
       <fieldset disabled={!canManage} style={{ border: 0, padding: 0, margin: 0 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div className="form-2col">
           <Field label="Messages per minute" hint={`Across every key in the organization. Default ${defaults.messagesPerMinute.toLocaleString()}.`}>
             <Input name="messagesPerMinute" type="number" min="1" placeholder={String(defaults.messagesPerMinute)} defaultValue={v(values.messagesPerMinute)} />
           </Field>
@@ -37,7 +36,7 @@ export function LimitsForm({ values, defaults, canManage }: { values: Organizati
             <Input name="dailyTokenBudget" type="number" min="1" placeholder="(no budget)" defaultValue={v(values.dailyTokenBudget)} />
           </Field>
         </div>
-        {message && <p style={{ color: message.ok ? 'var(--muted)' : '#b91c1c', fontSize: 12, marginBottom: 12 }}>{message.text}</p>}
+        {message && <p style={{ color: message.ok ? 'var(--muted)' : 'var(--danger)', fontSize: 12, marginBottom: 12 }}>{message.text}</p>}
         {canManage && (
           <Button type="submit" disabled={pending}>
             {pending ? 'Saving…' : 'Save limits'}

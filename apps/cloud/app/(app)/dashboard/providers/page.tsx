@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { authorize } from '@aivoy/core';
 import { ActionButton } from '@/components/ActionButton';
 import { ReadOnly } from '@/components/ReleaseBanner';
@@ -8,6 +9,7 @@ import { listCredentials } from '@/lib/services';
 import { AddProviderForm } from './AddProviderForm';
 import { deleteProvider } from './actions';
 
+export const metadata: Metadata = { title: 'AI models' };
 export const dynamic = 'force-dynamic';
 
 export default async function ProvidersPage() {
@@ -18,13 +20,13 @@ export default async function ProvidersPage() {
   return (
     <div>
       <PageHeader
-        title="Providers"
-        description="LLM credentials. Each key is encrypted with its own data key (AES-256-GCM), wrapped by the master key, and never shown again."
+        title="AI models"
+        description="The accounts your assistant answers with. We encrypt each key and never show it again."
       />
 
-      <Section title="Configured providers">
+      <Section title="Connected">
         {rows.length === 0 ? (
-          <Empty>No providers yet — add one below.</Empty>
+          <Empty>Nothing connected yet. Add your first one below.</Empty>
         ) : (
           rows.map((p) => {
             const isGroqStyle = p.baseUrl?.includes('api.groq.com');
@@ -67,8 +69,8 @@ export default async function ProvidersPage() {
       </Section>
 
       <Section
-        title="Add provider"
-        description="OpenAI, Anthropic, and Gemini call their official endpoints. Grok and Groq are OpenAI-compatible — they reuse the OpenAI runner with a different base URL."
+        title="Connect another"
+        description="Anything that speaks the OpenAI API works too: choose OpenAI and enter its base URL."
       >
         <ReadOnly when={!canManage} reason="only owners and admins manage credentials.">
           <AddProviderForm />

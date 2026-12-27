@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from 'react';
 import { ActionButton } from '@/components/ActionButton';
-import { Badge, Button, Code, CopyButton, Empty, Field, Select } from '@/components/ui';
+import { LocalTime } from '@/components/LocalTime';
+import { Badge, Button, Code, CopyButton, Empty, Field, keepInput, Select } from '@/components/ui';
 import { createIdentityKeyAction, revokeIdentityKeyAction } from './actions';
 
 export interface IdentityKeyViewModel {
@@ -46,7 +47,7 @@ export function IdentityKeys({ keys, canManage }: { keys: IdentityKeyViewModel[]
             <div>
               <Code>{k.kid}</Code> <Badge>{k.environment}</Badge> {k.revoked ? <Badge tone="bad">revoked</Badge> : <Badge tone="good">active</Badge>}
               <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-                Last used: {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : 'never'} • created {new Date(k.createdAt).toLocaleString()}
+                Last used: {k.lastUsedAt ? <LocalTime at={k.lastUsedAt} /> : 'never'} • created <LocalTime at={k.createdAt} />
               </div>
             </div>
             {canManage && !k.revoked && (
@@ -79,14 +80,13 @@ export function IdentityKeys({ keys, canManage }: { keys: IdentityKeyViewModel[]
       {canManage && !created && (
         <form
           style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'flex-end' }}
-          action={(fd) =>
+          onSubmit={keepInput((fd) =>
             startTransition(async () => {
               setError(null);
               const res = await createIdentityKeyAction(fd);
               if (res.ok) setCreated(res.data);
               else setError(res.error);
-            })
-          }
+            }))}
         >
           <Field label="Environment">
             <Select name="environment" defaultValue="production">
@@ -101,7 +101,7 @@ export function IdentityKeys({ keys, canManage }: { keys: IdentityKeyViewModel[]
           </div>
         </form>
       )}
-      {error && <p style={{ color: '#b91c1c', fontSize: 12 }}>{error}</p>}
+      {error && <p style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</p>}
     </div>
   );
 }

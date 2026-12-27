@@ -1,3 +1,5 @@
+import { ask } from './ask';
+
 export function Launcher({
   name,
   avatarUrl,
@@ -24,7 +26,7 @@ export function Launcher({
           ✦
         </span>
       )}
-      <span className="aivoy-launcher__label">Ask {name}</span>
+      <span className="aivoy-launcher__label">{ask(name)}</span>
     </button>
   );
 }

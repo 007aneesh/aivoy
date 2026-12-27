@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
 import { addWebsite, saveText, uploadDocument } from '../actions';
-import { useAction } from '../useAction';
+import { useAction } from '@/components/useAction';
 
 /** Reloads the page's data while documents are being processed. */
 export function AutoRefresh({ active }: { active: boolean }) {
@@ -19,7 +19,7 @@ export function AutoRefresh({ active }: { active: boolean }) {
 
 function Problem({ children }: { children: ReactNode }) {
   return children ? (
-    <p role="alert" style={{ color: '#b91c1c', fontSize: 12, margin: '0 0 12px', whiteSpace: 'pre-line' }}>
+    <p role="alert" style={{ color: 'var(--danger)', fontSize: 12, margin: '0 0 12px', whiteSpace: 'pre-line' }}>
       {children}
     </p>
   ) : null;
@@ -89,7 +89,7 @@ export function WebsiteForm({ collectionId, maxPages }: { collectionId: string; 
       <Field label="Address" hint="A page or a sitemap, for example https://example.com/docs or https://example.com/sitemap.xml.">
         <Input name="url" required maxLength={2000} placeholder="https://" />
       </Field>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div className="form-2col">
         <Field label="Only these paths" hint="Optional. One per line, * matches anything: /docs or /*/help/*">
           <Textarea name="include" rows={3} />
         </Field>

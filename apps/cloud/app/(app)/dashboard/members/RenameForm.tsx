@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, keepInput } from '@/components/ui';
 
 export function RenameForm({ action, name }: { action: (fd: FormData) => Promise<{ ok: true } | { ok: false; error: string }>; name: string }) {
   const [error, setError] = useState<string | null>(null);
@@ -10,15 +10,14 @@ export function RenameForm({ action, name }: { action: (fd: FormData) => Promise
   return (
     <form
       style={{ padding: 16, display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}
-      action={(fd) =>
+      onSubmit={keepInput((fd) =>
         startTransition(async () => {
           setError(null);
           setSaved(false);
           const res = await action(fd);
           if (res.ok) setSaved(true);
           else setError(res.error);
-        })
-      }
+        }))}
     >
       <div style={{ flex: 1, minWidth: 220 }}>
         <Field label="Organization name">
@@ -29,7 +28,7 @@ export function RenameForm({ action, name }: { action: (fd: FormData) => Promise
         {pending ? 'Saving…' : 'Rename'}
       </Button>
       {saved && <span role="status" className="text-xs" style={{ color: 'var(--success)' }}>Saved</span>}
-      {error && <span role="alert" style={{ color: '#b91c1c', fontSize: 12 }}>{error}</span>}
+      {error && <span role="alert" style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</span>}
     </form>
   );
 }

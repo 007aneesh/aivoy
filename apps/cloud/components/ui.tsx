@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type FormEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 
 export function Section({
   title,
@@ -38,7 +38,7 @@ export function Section({
         style={{
           border: '1px solid var(--border)',
           borderRadius: 10,
-          background: 'var(--bg)',
+          background: 'var(--bg-elevated)',
           overflow: 'hidden',
         }}
       >
@@ -82,104 +82,40 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
 };
 
-export function Button({ variant = 'primary', style, ...rest }: ButtonProps) {
-  const styles: Record<string, React.CSSProperties> = {
-    primary: {
-      background: 'var(--accent)',
-      color: 'white',
-      border: '1px solid var(--accent)',
-    },
-    secondary: {
-      background: 'var(--bg)',
-      color: 'inherit',
-      border: '1px solid var(--border)',
-    },
-    danger: {
-      background: 'transparent',
-      color: '#dc2626',
-      border: '1px solid #dc2626',
-    },
-    ghost: {
-      background: 'transparent',
-      color: 'inherit',
-      border: 'none',
-    },
+export function Button({ variant = 'primary', className = '', ...rest }: ButtonProps) {
+  return <button {...rest} className={`btn btn-${variant === 'danger' ? 'danger-outline' : variant} ${className}`} />;
+}
+
+export function Input({ className = '', ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input {...rest} className={`input ${className}`} />;
+}
+
+export function Textarea({ className = '', ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea {...rest} className={`textarea ${className}`} />;
+}
+
+export function Select({ className = '', ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select {...rest} className={`select ${className}`} />;
+}
+
+/**
+ * A form's `onSubmit`. React empties a form after its `action` ran, also when
+ * the server refused it, so people would have to type everything again.
+ */
+export function keepInput(submit: (fd: FormData, form: HTMLFormElement) => void) {
+  return (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    submit(new FormData(e.currentTarget), e.currentTarget);
   };
-  return (
-    <button
-      {...rest}
-      style={{
-        padding: '8px 14px',
-        borderRadius: 6,
-        cursor: 'pointer',
-        font: 'inherit',
-        fontSize: 13,
-        fontWeight: 500,
-        ...styles[variant],
-        ...style,
-      }}
-    />
-  );
 }
 
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      style={{
-        width: '100%',
-        padding: '8px 10px',
-        borderRadius: 6,
-        border: '1px solid var(--border)',
-        background: 'var(--bg)',
-        color: 'inherit',
-        font: 'inherit',
-        fontSize: 13,
-        ...props.style,
-      }}
-    />
-  );
-}
-
-export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return (
-    <textarea
-      {...props}
-      style={{
-        width: '100%',
-        padding: '8px 10px',
-        borderRadius: 6,
-        border: '1px solid var(--border)',
-        background: 'var(--bg)',
-        color: 'inherit',
-        font: 'inherit',
-        fontSize: 13,
-        fontFamily: 'inherit',
-        resize: 'vertical',
-        minHeight: 60,
-        ...props.style,
-      }}
-    />
-  );
-}
-
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      {...props}
-      style={{
-        width: '100%',
-        padding: '8px 10px',
-        borderRadius: 6,
-        border: '1px solid var(--border)',
-        background: 'var(--bg)',
-        color: 'inherit',
-        font: 'inherit',
-        fontSize: 13,
-        ...props.style,
-      }}
-    />
-  );
+/** What went wrong with a form, announced to screen readers. Renders nothing without a message. */
+export function FormError({ children }: { children: ReactNode }) {
+  return children ? (
+    <p role="alert" className="field-error" style={{ margin: '0 0 12px' }}>
+      {children}
+    </p>
+  ) : null;
 }
 
 export function Field({
@@ -193,7 +129,7 @@ export function Field({
 }) {
   return (
     <label style={{ display: 'block', marginBottom: 12 }}>
-      <span style={{ display: 'block', fontSize: 12, marginBottom: 4, fontWeight: 500 }}>
+      <span style={{ display: 'block', fontSize: 13, marginBottom: 4, fontWeight: 500 }}>
         {label}
       </span>
       {children}
@@ -201,7 +137,7 @@ export function Field({
         <span
           style={{
             display: 'block',
-            fontSize: 11,
+            fontSize: 12,
             color: 'var(--muted)',
             marginTop: 4,
           }}
@@ -266,11 +202,11 @@ export function Code({ children, block }: { children: string; block?: boolean })
   );
 }
 
-export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+export function CopyButton({ text, label = 'Copy', variant = 'secondary' }: { text: string; label?: string; variant?: 'primary' | 'secondary' }) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
-      variant="secondary"
+      variant={variant}
       type="button"
       onClick={async () => {
         try {
@@ -290,8 +226,8 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
 export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'good' | 'bad' }) {
   const tones = {
     neutral: { bg: 'var(--accent-soft)', fg: 'var(--accent)' },
-    good: { bg: '#d1fae5', fg: '#047857' },
-    bad: { bg: '#fee2e2', fg: '#b91c1c' },
+    good: { bg: 'var(--success-soft)', fg: 'var(--success)' },
+    bad: { bg: 'var(--danger-soft)', fg: 'var(--danger)' },
   };
   const t = tones[tone];
   return (

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { passwordSignIn } from '@aivoy/config';
 import { PageHeader, Section } from '@/components/ui';
@@ -6,6 +7,7 @@ import { ownAuthConfig } from '@/lib/auth/own';
 import { requireSession } from '@/lib/auth/session';
 import { ChangePassword, SignOutButtons } from './AccountControls';
 
+export const metadata: Metadata = { title: 'Your account' };
 export const dynamic = 'force-dynamic';
 
 export default async function AccountPage() {

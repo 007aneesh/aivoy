@@ -22,8 +22,11 @@ export function ReleaseBanner({ environments }: { environments: EnvironmentStatu
         {pending
           .map((e) => (e.version === null ? `${e.name}: nothing published yet` : `${e.name} runs version ${e.version}`))
           .join(' · ')}
-        . Edits here reach live chat only when you publish.
+        . Visitors see your edits after you publish.
       </span>
+      <Link href="/dashboard/playground" className="btn btn-secondary btn-sm">
+        Try it
+      </Link>
       <Link href="/dashboard/releases" className="btn btn-primary btn-sm">
         Review and publish
       </Link>

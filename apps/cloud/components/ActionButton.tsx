@@ -51,7 +51,7 @@ export function ActionButton({
         {pending && pendingLabel ? pendingLabel : children}
       </Button>
       {error && (
-        <span role="alert" style={{ color: '#b91c1c', fontSize: 12, maxWidth: 360, textAlign: 'right' }}>
+        <span role="alert" style={{ color: 'var(--danger)', fontSize: 12, maxWidth: 360, textAlign: 'right' }}>
           {error}
         </span>
       )}

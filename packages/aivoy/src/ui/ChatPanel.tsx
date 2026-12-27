@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useConcierge } from '../core/useConcierge';
 import { useConciergeContext } from '../core/ConciergeProvider';
+import { ask } from './ask';
 import { MessageBubble } from './MessageBubble';
 import { SuggestedPrompts } from './SuggestedPrompts';
 import { Composer } from './Composer';
@@ -79,7 +80,7 @@ export function ChatPanel({ onClose }: { onClose: () => void }) {
 
       <div className="aivoy-panel__footer">
         <Composer
-          placeholder={`Ask ${assistant.name} anything`}
+          placeholder={`${ask(assistant.name)} anything`}
           isStreaming={isStreaming}
           onSend={send}
           onStop={stop}

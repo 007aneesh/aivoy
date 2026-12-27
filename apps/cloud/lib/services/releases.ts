@@ -218,6 +218,7 @@ export async function listReleases(db: DbOrTx, actor: ServiceActor, limit = 50):
 }
 
 export interface EnvironmentStatus {
+  id: string;
   slug: string;
   name: string;
   version: number | null;
@@ -233,6 +234,7 @@ export async function releaseStatus(db: DbOrTx, actor: ServiceActor): Promise<{ 
   const { snapshot: draft } = await draftSnapshot(db, actor.organizationId);
   const rows = await db
     .select({
+      id: schema.environments.id,
       slug: schema.environments.slug,
       name: schema.environments.name,
       versionId: schema.environments.activeVersionId,
@@ -248,7 +250,7 @@ export async function releaseStatus(db: DbOrTx, actor: ServiceActor): Promise<{ 
     environments: rows.map((r) => {
       const live = r.snapshot ? parseSnapshot(r.snapshot) : null;
       const changes = live ? diffSnapshots(live, draft) : [{ field: 'all', summary: 'never published' }];
-      return { slug: r.slug, name: r.name, version: r.version, versionId: r.versionId, unpublishedChanges: changes.length > 0, changes };
+      return { id: r.id, slug: r.slug, name: r.name, version: r.version, versionId: r.versionId, unpublishedChanges: changes.length > 0, changes };
     }),
   };
 }

@@ -53,7 +53,7 @@ export default function DocsPage() {
                 <Link href="/sign-up">Create an account</Link>. Each user gets a tenant.
               </li>
               <li>
-                <Link href="/dashboard/providers">Providers</Link> → paste an LLM API key. Sealed
+                <Link href="/dashboard/providers">AI models</Link> → paste an LLM API key. Sealed
                 with AES-256-GCM, never re-displayed.
               </li>
               <li>
@@ -65,7 +65,7 @@ export default function DocsPage() {
                 schema for each data source you want the LLM to call.
               </li>
               <li>
-                <Link href="/dashboard/tokens">Tokens</Link> → generate a public token, list your
+                <Link href="/dashboard/tokens">Keys</Link> → generate a public token, list your
                 site origins, copy the snippet below.
               </li>
               <li>Paste the snippet into your site. Done.</li>

@@ -1,7 +1,9 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { OwnSignIn } from '@/components/OwnSignIn';
 import { devAuthEnabled } from '@/lib/auth/mode';
 
+export const metadata: Metadata = { title: 'Create your account' };
 export const dynamic = 'force-dynamic';
 
 export default function SignUpPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

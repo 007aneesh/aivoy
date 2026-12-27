@@ -3,10 +3,12 @@
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { runAction, type ActionResult } from '@/lib/actions';
+import { checkKey } from '@/lib/check-key';
 import { requireSession } from '@/lib/auth/session';
 import { getContainer } from '@/lib/container';
 import { invalidate } from '@/lib/invalidate';
-import { createCredential, deleteCredential } from '@/lib/services';
+import { PROVIDERS } from '@/lib/providers';
+import { can, createCredential, deleteCredential, ServiceError } from '@/lib/services';
 
 const ProviderEnum = z.enum(['openai', 'anthropic', 'gemini', 'grok', 'groq']);
 
@@ -47,7 +49,14 @@ export async function createProvider(formData: FormData): Promise<ActionResult> 
     const dbProvider = parsed.provider === 'groq' ? 'openai' : parsed.provider;
     const baseUrl = parsed.baseUrl ?? PROVIDER_BASE_URLS[parsed.provider] ?? null;
 
-    const { db, keys } = getContainer();
+    const { db, keys, logger } = getContainer();
+    can(actor, 'credentials.manage');
+    if (!parsed.baseUrl) {
+      const { name } = PROVIDERS[parsed.provider];
+      const result = await checkKey(parsed.provider, parsed.apiKey);
+      if (result === 'refused') throw new ServiceError(`${name} does not accept this key. Copy it again from ${name}, all of it, and check that it is still active.`);
+      if (result === 'unknown') logger.warn('credential.not_checked', { provider: parsed.provider });
+    }
     await createCredential(db, keys, actor, {
       provider: dbProvider,
       label: `${parsed.label}${parsed.provider === 'groq' ? ' (Groq)' : ''}`,

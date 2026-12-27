@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { authorize } from '@aivoy/core';
 import { PageHeader, Section } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
@@ -5,6 +6,7 @@ import { getContainer } from '@/lib/container';
 import { getOrganizationLimits } from '@/lib/services';
 import { LimitsForm } from './LimitsForm';
 
+export const metadata: Metadata = { title: 'Limits' };
 export const dynamic = 'force-dynamic';
 
 export default async function LimitsPage() {

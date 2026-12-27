@@ -24,7 +24,7 @@ export function AcceptInvite({ token }: { token: string }) {
       >
         {pending ? 'Joining…' : 'Accept invite'}
       </Button>
-      {error && <p role="alert" style={{ color: '#b91c1c', fontSize: 13 }}>{error}</p>}
+      {error && <p role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</p>}
     </div>
   );
 }

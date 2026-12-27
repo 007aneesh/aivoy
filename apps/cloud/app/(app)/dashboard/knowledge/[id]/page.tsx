@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const muted = { fontSize: 12, color: 'var(--muted)', marginTop: 2 } as const;
-const problem = { fontSize: 12, color: '#b91c1c', marginTop: 2 } as const;
+const problem = { fontSize: 12, color: 'var(--danger)', marginTop: 2 } as const;
 const STATUS = { pending: 'Waiting', processing: 'Processing', ready: 'Ready', failed: 'Failed' } as const;
 
 export default async function CollectionPage({ params }: { params: Promise<{ id: string }> }) {

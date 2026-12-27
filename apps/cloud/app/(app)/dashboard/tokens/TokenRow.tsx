@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Badge, Button, Code, CopyButton } from '@/components/ui';
+import { LocalTime } from '@/components/LocalTime';
+import { Badge, Button, Code, CopyButton, keepInput } from '@/components/ui';
 import { ActionButton } from '@/components/ActionButton';
+import { embedSnippet } from '@/lib/snippet';
 import { revokeToken, deleteToken, updateTokenLimits } from './actions';
 import { LimitFields } from './AddTokenForm';
 
@@ -30,15 +32,14 @@ function LimitsEditor({ token, onDone }: { token: TokenViewModel; onDone: () => 
   return (
     <form
       style={{ marginTop: 8 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd) =>
         startTransition(async () => {
           setError(null);
           fd.set('id', token.id);
           const res = await updateTokenLimits(fd);
           if (res.ok) onDone();
           else setError(res.error);
-        })
-      }
+        }))}
     >
       <LimitFields
         values={{
@@ -48,7 +49,7 @@ function LimitsEditor({ token, onDone }: { token: TokenViewModel; onDone: () => 
           monthlyCap: token.monthlyMessageCap,
         }}
       />
-      {error && <p style={{ color: '#b91c1c', fontSize: 12, marginBottom: 8 }}>{error}</p>}
+      {error && <p style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{error}</p>}
       <Button type="submit" disabled={pending}>
         {pending ? 'Saving…' : 'Save limits'}
       </Button>
@@ -71,10 +72,7 @@ export function TokenRow({ token, canManage }: { token: TokenViewModel; canManag
     ? token.publicToken
     : token.publicToken.slice(0, 8) + '…' + token.publicToken.slice(-4);
 
-  const snippet = `<script
-  src="${APP_URL}/embed/loader.js"
-  data-token="${token.publicToken}"
-></script>`;
+  const snippet = embedSnippet(APP_URL, token.publicToken);
 
   return (
     <div
@@ -91,10 +89,11 @@ export function TokenRow({ token, canManage }: { token: TokenViewModel; canManag
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: 12,
         }}
       >
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: '1 1 260px' }}>
           <div
             style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
           >
@@ -127,8 +126,8 @@ export function TokenRow({ token, canManage }: { token: TokenViewModel; canManag
               : token.allowedOrigins.map((o) => <Code key={o}>{o}</Code>)}
           </div>
           <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-            Last used: {token.lastUsedAt ? new Date(token.lastUsedAt).toLocaleString() : 'never'}
-            {' • '}created {new Date(token.createdAt).toLocaleString()}
+            Last used: {token.lastUsedAt ? <LocalTime at={token.lastUsedAt} /> : 'never'}
+            {' • '}created <LocalTime at={token.createdAt} />
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -150,14 +149,14 @@ export function TokenRow({ token, canManage }: { token: TokenViewModel; canManag
       {editLimits && <LimitsEditor token={token} onDone={() => setEditLimits(false)} />}
 
       {!serverOnly && <div style={{ fontSize: 12 }}>
-        <Button variant="ghost" onClick={() => setShowSnippet((v) => !v)} style={{ padding: 0 }}>
-          {showSnippet ? '− Hide embed snippet' : '+ Show embed snippet'}
+        <Button variant="ghost" aria-expanded={showSnippet} onClick={() => setShowSnippet((v) => !v)} style={{ padding: 0 }}>
+          {showSnippet ? 'Hide code' : 'Show code for your site'}
         </Button>
         {showSnippet && (
           <div style={{ marginTop: 8 }}>
             <Code block>{snippet}</Code>
             <div style={{ marginTop: 6, display: 'flex', gap: 6 }}>
-              <CopyButton text={snippet} label="Copy snippet" />
+              <CopyButton text={snippet} label="Copy code" />
             </div>
           </div>
         )}

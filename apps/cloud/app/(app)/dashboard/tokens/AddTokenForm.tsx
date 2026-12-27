@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { Button, Field, Input, keepInput, Select, Textarea } from '@/components/ui';
 import { unwrap } from '@/lib/action-result';
 import { createToken } from './actions';
 
@@ -9,7 +9,7 @@ import { createToken } from './actions';
 export function LimitFields({ values }: { values?: Partial<Record<'sessionsPerMinute' | 'messagesPerMinute' | 'messagesPerSession' | 'monthlyCap', number | null>> }) {
   const v = (n: number | null | undefined) => (n == null ? '' : String(n));
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+    <div className="form-2col">
       <Field label="Sessions per minute" hint="New chats this key may start each minute.">
         <Input name="sessionsPerMinute" type="number" min="1" placeholder="(default)" defaultValue={v(values?.sessionsPerMinute)} />
       </Field>
@@ -34,21 +34,19 @@ export function AddTokenForm() {
   return (
     <form
       style={{ padding: 16 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd, form) =>
         startTransition(async () => {
           setError(null);
           try {
             unwrap(await createToken(fd));
-            (document.getElementById('add-token-form') as HTMLFormElement | null)?.reset();
+            form.reset();
             setServerOnly(false);
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to create');
           }
-        })
-      }
-      id="add-token-form"
+        }))}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div className="form-2col">
         <Field label="Label" hint="Internal name. Not exposed to widget users.">
           <Input name="label" required placeholder="Production" />
         </Field>
@@ -70,7 +68,7 @@ export function AddTokenForm() {
       )}
       <LimitFields />
 
-      {error && <p style={{ color: '#b91c1c', fontSize: 12, marginBottom: 12 }}>{error}</p>}
+      {error && <p style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 12 }}>{error}</p>}
 
       <Button type="submit" disabled={pending}>
         {pending ? 'Generating…' : 'Generate key'}

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { authorize } from '@aivoy/core';
 import { ReadOnly, ReleaseBanner } from '@/components/ReleaseBanner';
 import { PageHeader, Section } from '@/components/ui';
@@ -6,6 +7,7 @@ import { getContainer } from '@/lib/container';
 import { getDraft, listCollections, listCredentials, releaseStatus } from '@/lib/services';
 import { AssistantForm } from './AssistantForm';
 
+export const metadata: Metadata = { title: 'Assistant' };
 export const dynamic = 'force-dynamic';
 
 export default async function AssistantPage() {
@@ -25,12 +27,12 @@ export default async function AssistantPage() {
     <div>
       <PageHeader
         title="Assistant"
-        description="The draft: identity, greeting, and which provider answers messages. Publish it from Releases."
+        description="How your assistant looks, talks and answers. Visitors see changes after you publish them."
       />
 
       <ReleaseBanner environments={status.environments} />
 
-      <Section title="Draft configuration">
+      <Section title="Settings">
         <ReadOnly when={!authorize(actor.role, 'assistant.edit')} reason="your role cannot edit the assistant.">
         <AssistantForm
           initial={

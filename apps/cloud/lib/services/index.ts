@@ -9,3 +9,4 @@ export * from './keys';
 export * from './identity-keys';
 export * from './limits';
 export * from './knowledge';
+export * from './setup';
