@@ -1,8 +1,8 @@
-import type { RunEvent } from '@aivoy/protocol';
+import { boundedArray, type RunEvent } from '@aivoy/protocol';
 import { followRun, parseBearer, publicConfig, RuntimeError, type ContextLoader, type LimitPolicy, type RunManager, type StoredMessage } from '@aivoy/runtime-core';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import { corsHeaders, type StreamDeps } from '../http';
 
 export interface V1Deps extends StreamDeps {
@@ -12,15 +12,19 @@ export interface V1Deps extends StreamDeps {
   ip(c: Context): string | null;
 }
 
-// Request shapes of the v1 widget. Unchanged: existing embeds keep sending them.
+// Request shapes of the v1 widget. Existing embeds keep sending them.
+/** v1 had no limit on tools. This is as many as OpenAI accepts in one request. */
+const MAX_TOOLS = 128;
+/** How many of a bad request's errors the answer names. */
+const MAX_ISSUES = 5;
 const ToolCallSchema = z.object({ id: z.string().min(1), name: z.string().min(1), args: z.record(z.unknown()) });
 const WireMessageSchema = z.discriminatedUnion('role', [
   z.object({ role: z.literal('user'), content: z.string() }),
-  z.object({ role: z.literal('assistant'), content: z.string().optional(), toolCalls: z.array(ToolCallSchema).optional() }),
+  z.object({ role: z.literal('assistant'), content: z.string().optional(), toolCalls: boundedArray(ToolCallSchema, { max: MAX_TOOLS }).optional() }),
   z.object({ role: z.literal('tool'), toolCallId: z.string().min(1), name: z.string().min(1), result: z.unknown(), isError: z.boolean().optional() }),
 ]);
 const ClientToolSchema = z.object({ name: z.string().min(1), description: z.string().default(''), parameters: z.record(z.unknown()).default({}) });
-export const V1ChatBody = z.object({ messages: z.array(WireMessageSchema).min(1).max(200), clientTools: z.array(ClientToolSchema).optional() });
+export const V1ChatBody = z.object({ messages: boundedArray(WireMessageSchema, { min: 1, max: 200 }), clientTools: boundedArray(ClientToolSchema, { max: MAX_TOOLS }).optional() });
 export type V1WireMessage = z.infer<typeof WireMessageSchema>;
 
 /** NDJSON chunks the v1 widget reads. */
@@ -98,7 +102,8 @@ export function v1Routes(deps: V1Deps) {
     try {
       body = V1ChatBody.parse(await c.req.json());
     } catch (error) {
-      return v1Error(c, 400, error instanceof Error ? error.message : 'Invalid request body');
+      const shown = error instanceof ZodError ? new ZodError(error.issues.slice(0, MAX_ISSUES)) : error;
+      return v1Error(c, 400, shown instanceof Error ? shown.message : 'Invalid request body');
     }
 
     let ctx;

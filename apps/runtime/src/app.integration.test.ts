@@ -20,6 +20,7 @@ import { eq } from 'drizzle-orm';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app';
+import { V1ChatBody } from './routes/v1';
 import { SessionSigner } from './session';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -210,6 +211,25 @@ describe.skipIf(!url)('runtime HTTP', () => {
       expect(bad.status).toBe(400);
       expect(await bad.json()).toEqual({ error: expect.any(String) });
       expect((await app.request('/embed/v1/chat', { method: 'OPTIONS', headers: { Origin: ORIGIN } })).status).toBe(204);
+    });
+
+    it('answers a request full of junk briefly, without checking every item', async () => {
+      const junk = Array<number>(400_000).fill(1);
+      const hi = { role: 'user', content: 'hi' };
+      for (const body of [{ messages: [hi], clientTools: junk }, { messages: junk }, { messages: [{ role: 'assistant', toolCalls: junk }] }]) {
+        expect(V1ChatBody.safeParse(body).error!.issues.map((i) => i.code)).toEqual(['too_big']);
+        const res = await v1Chat(body);
+        expect(res.status).toBe(400);
+        expect((await res.text()).length).toBeLessThan(2_000);
+      }
+      // Lists within their limits can still hold thousands of bad items.
+      const nested = await v1Chat({ messages: Array(200).fill({ role: 'assistant', toolCalls: Array(100).fill({}) }) });
+      expect(nested.status).toBe(400);
+      expect((await nested.text()).length).toBeLessThan(2_000);
+
+      const tools = (n: number) => ({ messages: [hi], clientTools: Array(n).fill({ name: 'locate' }) });
+      expect(V1ChatBody.safeParse(tools(128)).success).toBe(true);
+      expect(V1ChatBody.safeParse(tools(129)).success).toBe(false);
     });
 
     it('streams a text reply as v1 chunks with rate limit headers', async () => {

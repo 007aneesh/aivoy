@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClientToolDef, RunEvent, SendMessageRequest, isTerminal, parseSse, sseFrame, type RunEvent as RunEventT } from './index';
+import { ClientToolDef, ClientToolResultsRequest, RunEvent, SendMessageRequest, isTerminal, parseSse, sseFrame, type RunEvent as RunEventT } from './index';
 
 describe('SSE framing', () => {
   const events: RunEventT[] = [
@@ -50,5 +50,26 @@ describe('requests', () => {
   it('accepts only tool names providers accept', () => {
     expect(ClientToolDef.safeParse({ name: 'get_location' }).success).toBe(true);
     expect(ClientToolDef.safeParse({ name: 'get location' }).success).toBe(false);
+  });
+});
+
+describe('lists in requests', () => {
+  const junk = Array<number>(50_000).fill(1);
+
+  it('refuses a long list without checking its items', () => {
+    for (const [schema, body] of [
+      [SendMessageRequest, { text: 'hi', clientTools: junk }],
+      [ClientToolResultsRequest, { results: junk }],
+    ] as const) {
+      const { error } = schema.safeParse(body);
+      expect(error!.issues.map((i) => i.code)).toEqual(['too_big']);
+    }
+  });
+
+  it('still checks the items of a list that fits', () => {
+    expect(SendMessageRequest.parse({ text: 'hi' }).clientTools).toEqual([]);
+    expect(SendMessageRequest.parse({ text: 'hi', clientTools: [{ name: 'locate' }] }).clientTools).toEqual([{ name: 'locate', description: '', parameters: {} }]);
+    expect(SendMessageRequest.safeParse({ text: 'hi', clientTools: [{ name: 'no spaces' }] }).error!.issues[0]!.path).toEqual(['clientTools', 0, 'name']);
+    expect(ClientToolResultsRequest.safeParse({ results: [] }).success).toBe(false);
   });
 });

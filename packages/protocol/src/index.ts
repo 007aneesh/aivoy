@@ -3,7 +3,16 @@
  * and the widget share these schemas. Changing a shape here changes a public
  * contract: add fields, never repurpose them.
  */
-import { z } from 'zod';
+import { z, type ZodTypeAny } from 'zod';
+
+/**
+ * A list of `min` to `max` items, for data from outside. Zod's own `.max()`
+ * checks every item first and keeps an error for each, so a small request of
+ * junk fills the memory (GHSA-mrhx-c7xc-m3w5). This one checks the length first.
+ */
+export function boundedArray<T extends ZodTypeAny>(item: T, { min = 0, max }: { min?: number; max: number }) {
+  return z.array(z.unknown()).min(min).max(max).pipe(z.array(item));
+}
 
 // --- Errors -----------------------------------------------------------------
 
@@ -131,16 +140,13 @@ export type ClientToolDef = z.infer<typeof ClientToolDef>;
 /** `POST /v2/conversations/:id/messages`. Responds with an SSE stream. */
 export const SendMessageRequest = z.object({
   text: z.string().min(1).max(8000),
-  clientTools: z.array(ClientToolDef).max(32).default([]),
+  clientTools: boundedArray(ClientToolDef, { max: 32 }).default([]),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequest>;
 
 /** `POST /v2/runs/:id/client-tool-results`. Responds with the rest of the run as SSE. */
 export const ClientToolResultsRequest = z.object({
-  results: z
-    .array(z.object({ callId: z.string().min(1), output: z.unknown(), isError: z.boolean().default(false) }))
-    .min(1)
-    .max(32),
+  results: boundedArray(z.object({ callId: z.string().min(1), output: z.unknown(), isError: z.boolean().default(false) }), { min: 1, max: 32 }),
 });
 export type ClientToolResultsRequest = z.infer<typeof ClientToolResultsRequest>;
 
