@@ -1,81 +1,27 @@
 /**
- * Public widget bootstrap. The embed loader fetches this with a Bearer token
- * (Authorization header — never query string) and uses the response to
- * populate the widget UI: name, greeting, suggested prompts, theme.
- *
- * Origin is allowlist-checked. Token must be active.
- *
- * Nothing in the response is secret — these are all values the end user was
- * going to see anyway.
+ * Public widget bootstrap (v1): name, greeting, suggested prompts, theme.
+ * The console answers this itself, so the chat button shows while the
+ * runtime is still starting. Same rules and body as the runtime's route
+ * (apps/runtime/src/routes/v1.ts). The middleware answers the preflight.
  */
-import { NextResponse, type NextRequest } from 'next/server';
-import { eq } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { ChatAuthError, loadChatContext } from '@/lib/chat/tokenContext';
+import { loadChatContext, parseBearer, publicConfig, resolveKey, RuntimeError } from '@aivoy/runtime-core';
+import { getContainer } from '@/lib/container';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function OPTIONS(req: NextRequest) {
-  return new NextResponse(null, {
-    status: 204,
-    headers: corsHeaders(req.headers.get('origin')),
-  });
-}
-
-export async function GET(req: NextRequest) {
+export async function GET(req: Request) {
+  const { db, keys, logger } = getContainer();
   const origin = req.headers.get('origin');
-
-  // Reuse the chat-context loader to keep token + origin enforcement in
-  // exactly one place. We don't actually need the credential or tools here,
-  // but the auth side-effects (revoked, origin) are exactly what we want.
-  let ctx;
+  const headers = { 'Access-Control-Allow-Origin': origin ?? '*', Vary: 'Origin' };
   try {
-    ctx = await loadChatContext(req.headers.get('authorization'), origin);
-  } catch (e) {
-    if (e instanceof ChatAuthError) {
-      return jsonError(e.status, e.message, origin);
-    }
-    return jsonError(500, e instanceof Error ? e.message : 'Internal error', origin);
+    const key = await resolveKey(db, parseBearer(req.headers.get('authorization')), origin);
+    // The credential is not decrypted: this route never calls a model.
+    const ctx = await loadChatContext(db, keys, key, { decrypt: false });
+    return Response.json(publicConfig(ctx), { headers: { ...headers, 'Cache-Control': 'no-cache' } });
+  } catch (error) {
+    if (error instanceof RuntimeError) return Response.json({ error: error.message }, { status: error.status, headers });
+    logger.error('embed.config_failed', { error });
+    return Response.json({ error: 'Internal error' }, { status: 500, headers });
   }
-
-  const [assistant] = await db
-    .select()
-    .from(schema.assistants)
-    .where(eq(schema.assistants.tenantId, ctx.tenant.id))
-    .limit(1);
-
-  return NextResponse.json(
-    {
-      assistant: {
-        name: assistant?.name ?? 'Ask Aivoy',
-        avatarUrl: assistant?.avatarUrl ?? null,
-        greeting: assistant?.greeting ?? null,
-        suggestedPrompts: assistant?.suggestedPrompts ?? [],
-        theme: assistant?.theme ?? {},
-        // Browser-capability tools the widget should auto-mount for this
-        // tenant. Names match `standalone-tools.ts` BUILTINS keys.
-        enabledClientTools: assistant?.enabledClientTools ?? [],
-      },
-    },
-    { headers: corsHeaders(origin) },
-  );
-}
-
-function corsHeaders(origin: string | null): Record<string, string> {
-  return {
-    'Access-Control-Allow-Origin': origin ?? '*',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Max-Age': '86400',
-    'Cache-Control': 'no-cache',
-    Vary: 'Origin',
-  };
-}
-
-function jsonError(status: number, message: string, origin: string | null) {
-  return NextResponse.json(
-    { error: message },
-    { status, headers: corsHeaders(origin) },
-  );
 }

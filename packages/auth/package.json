@@ -1,0 +1,25 @@
+{
+  "name": "@aivoy/auth",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./password": "./src/password.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aivoy/config": "workspace:*",
+    "better-auth": "1.7.32",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@aivoy/db": "workspace:*",
+    "@types/node": "^22.9.1",
+    "@types/pg": "^8.11.10",
+    "postgres": "^3.4.5"
+  }
+}

@@ -158,6 +158,11 @@ export async function runTurn(
         }
       }
     } catch (e) {
+      // Stopped by the visitor, not a failure.
+      if (signal.aborted) {
+        callbacks.finalize(assistantMsg.id);
+        return;
+      }
       const error = e instanceof Error ? e.message : String(e);
       assistantMsg.parts.push({ kind: 'error', error });
       callbacks.upsertAssistant({ ...assistantMsg });

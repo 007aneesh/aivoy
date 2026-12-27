@@ -6,8 +6,8 @@ interface Point {
 }
 
 /**
- * Tiny inline-SVG bar chart. Avoids pulling in a chart library — phase 5
- * doesn't need anything more sophisticated and bundle-size matters here.
+ * Tiny inline-SVG bar chart. Avoids pulling in a chart library — this
+ * page needs nothing more, and the bundle stays small.
  */
 export function UsageChart({ data }: { data: Point[] }) {
   const max = Math.max(1, ...data.map((p) => p.messages));
@@ -28,7 +28,7 @@ export function UsageChart({ data }: { data: Point[] }) {
         height={H}
         style={{ display: 'block' }}
         role="img"
-        aria-label="Daily message volume — last 30 days"
+        aria-label="Messages per day over the last 30 days"
       >
         <line
           x1={PAD_X}
@@ -50,7 +50,8 @@ export function UsageChart({ data }: { data: Point[] }) {
                 y={y}
                 width={barW}
                 height={h}
-                fill={isToday ? 'var(--accent)' : 'var(--accent-soft)'}
+                fill="var(--accent)"
+                fillOpacity={isToday ? 1 : 0.45}
                 rx={2}
               >
                 <title>{`${p.date}: ${p.messages} message${p.messages === 1 ? '' : 's'}`}</title>

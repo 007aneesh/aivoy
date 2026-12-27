@@ -2,7 +2,13 @@
  * Standalone IIFE bundle. Loaded by the cloud's <script src="…/embed/loader.js">.
  * Bundles React + ReactDOM + the widget so a host site does NOT need React.
  *
- * Exposes `window.Aivoy.mount({ token, host, target?, theme?, cards? })`.
+ * Exposes `window.Aivoy.mount({ token, host, target?, theme?, cards?, protocol?, getUserToken? })`,
+ * plus `Aivoy.identify()` and `Aivoy.logout()` for the v2 protocol.
+ *
+ * Protocol v2 (opt in with `protocol: 'v2'` or `data-protocol="v2"` on the
+ * loader): the aivoy runtime keeps the conversation, so it follows the
+ * visitor across reloads and, once identified, across devices. v1 stays the
+ * default.
  *
  * Custom cards from non-React sites:
  *
@@ -19,6 +25,9 @@ import { createElement, useEffect, useRef, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Concierge } from './ui/Concierge';
 import { proxyAdapter } from './adapters/proxy';
+import { Readiness } from './core/readiness';
+import { V2Client } from './v2/client';
+import type { V2Engine } from './v2/engine';
 import { resolveBuiltinClientTools } from './standalone-tools';
 import type { ThemeConfig, Tool } from './core/types';
 import styles from './ui/styles.css?inline';
@@ -40,7 +49,18 @@ interface MountOptions {
    * cards (`listingCards`, `productCards`, `link`) when keys match.
    */
   cards?: Record<string, VanillaCardRenderer>;
+  /** Wire protocol. Default `v1`. */
+  protocol?: 'v1' | 'v2';
+  /**
+   * v2 only. Returns an identity token for the signed-in visitor, signed by
+   * your server with `@aivoy/server`, or null when nobody is signed in.
+   * Called when a session starts and on `Aivoy.identify()`.
+   */
+  getUserToken?: () => Promise<string | null> | string | null;
 }
+
+/** The v2 widget on the page, for `identify` and `logout`. */
+let active: { client: V2Client; engine: V2Engine | null } | null = null;
 
 interface AssistantConfigPayload {
   name: string;
@@ -74,13 +94,36 @@ async function mount(opts: MountOptions): Promise<void> {
     mounted.delete(container);
   }
 
+  const v2 = opts.protocol === 'v2';
+  // Starts at page load, so a sleeping chat service has a head start on the
+  // first message. The config comes from the console and does not wait for it.
+  const readiness = new Readiness({ url: `${host}/embed/v1/ready` });
+  void readiness.check().catch(() => {});
   const config = await fetchConfig(host, opts.token);
+  let client: V2Client | null = null;
+  if (v2) {
+    // The console forwards /embed/v2/* to the runtime's /v2/*.
+    client = new V2Client({ host: `${host}/embed`, publishableKey: opts.token, getUserToken: opts.getUserToken, fetch: readiness.fetch });
+    active = { client, engine: null };
+  }
   const theme = { ...(config.theme ?? {}), ...(opts.theme ?? {}) };
 
-  const adapter = proxyAdapter({
-    url: `${host}/embed/v1/chat`,
-    headers: () => ({ Authorization: `Bearer ${opts.token}` }),
-  });
+  const adapter = v2
+    ? undefined
+    : proxyAdapter({
+        url: `${host}/embed/v1/chat`,
+        headers: () => ({ Authorization: `Bearer ${opts.token}` }),
+        fetch: readiness.fetch,
+      });
+  const cloud = client
+    ? {
+        client,
+        storageKey: opts.token.slice(0, 16),
+        onEngine: (engine: V2Engine) => {
+          if (active?.client === client) active.engine = engine;
+        },
+      }
+    : undefined;
 
   const root = createRoot(container);
   mounted.set(container, root);
@@ -93,6 +136,7 @@ async function mount(opts: MountOptions): Promise<void> {
   root.render(
     <Concierge
       adapter={adapter}
+      cloud={cloud}
       assistant={{
         name: config.name,
         avatarUrl: config.avatarUrl ?? undefined,
@@ -101,10 +145,28 @@ async function mount(opts: MountOptions): Promise<void> {
       }}
       theme={theme}
       cards={cards}
+      readiness={readiness}
       tools={mergeClientTools(config.enabledClientTools ?? [])}
       persistence={{ strategy: 'local', key: `aivoy:${opts.token.slice(0, 12)}` }}
     />,
   );
+}
+
+/**
+ * v2: attaches the visitor who just signed in (the widget calls
+ * `getUserToken`), then reloads the conversation so their history shows.
+ */
+async function identify(): Promise<void> {
+  if (!active) throw new Error('Aivoy.identify: no v2 widget is mounted (mount with protocol "v2")');
+  await active.client.identify();
+  await active.engine?.refresh();
+}
+
+/** v2: forgets the session and starts an empty conversation, for sign-out on a shared computer. */
+function logout(): void {
+  if (!active) return;
+  active.client.logout();
+  active.engine?.clear();
 }
 
 function readGlobalCards(): Record<string, VanillaCardRenderer> {
@@ -268,12 +330,16 @@ declare global {
   interface Window {
     Aivoy?: {
       mount: (opts: MountOptions) => Promise<void>;
+      identify: () => Promise<void>;
+      logout: () => void;
     };
+    /** Read by the loader for `data-protocol="v2"` installs. */
+    aivoyGetUserToken?: MountOptions['getUserToken'];
   }
 }
 
 if (typeof window !== 'undefined') {
-  window.Aivoy = { mount };
+  window.Aivoy = { mount, identify, logout };
 
   // Auto-mount: if we were loaded via <script src="…" data-token="pk_…">, mount immediately.
   const auto = (document.currentScript as HTMLScriptElement | null) ?? null;
@@ -283,6 +349,8 @@ if (typeof window !== 'undefined') {
       token: autoToken,
       host: auto?.dataset.host ?? undefined,
       target: auto?.dataset.target ?? undefined,
+      protocol: auto?.dataset.protocol === 'v2' ? 'v2' : 'v1',
+      getUserToken: window.aivoyGetUserToken,
     }).catch((err) => {
       console.error('[aivoy] auto-mount failed:', err);
     });

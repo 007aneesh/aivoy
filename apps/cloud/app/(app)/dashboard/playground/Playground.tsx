@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Code, Input } from '@/components/ui';
+import { Button, Code, FormError, Input } from '@/components/ui';
 
 interface UIMessage {
   role: 'user' | 'assistant';
@@ -12,7 +12,41 @@ interface UIMessage {
   >;
 }
 
-export function Playground({ publicToken }: { publicToken: string }) {
+/** How often to ask whether the chat service is up, and for how long. A free host takes about a minute to start it. */
+const READY_EVERY_MS = 3_000;
+const READY_TRIES = 60;
+
+/** Wakes the chat service when the page opens, so the first message does not fail. */
+function useChatReady() {
+  const [state, setState] = useState<'checking' | 'ready' | 'waking' | 'down'>('checking');
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async (n: number) => {
+      const ready = await fetch('/embed/v1/ready')
+        .then(async (r) => r.ok && ((await r.json()) as { ready?: boolean }).ready === true)
+        .catch(() => false);
+      if (stopped) return;
+      setState(ready ? 'ready' : n >= READY_TRIES ? 'down' : 'waking');
+      if (!ready && n < READY_TRIES) timer = setTimeout(() => void ask(n + 1), READY_EVERY_MS);
+    };
+    void ask(1);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  return state;
+}
+
+/** The message of an `{ error }` answer, or a plain sentence when there is none. */
+async function errorFrom(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return typeof body?.error === 'string' ? body.error : `The chat did not answer (${res.status}). Try again in a moment.`;
+}
+
+export function Playground({ publicToken, greeting, height = 520 }: { publicToken: string; greeting?: string | null; height?: number }) {
+  const service = useChatReady();
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -26,7 +60,7 @@ export function Playground({ publicToken }: { publicToken: string }) {
 
   const send = async () => {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (!text || streaming || service !== 'ready') return;
     setInput('');
     setError(null);
 
@@ -66,8 +100,7 @@ export function Playground({ publicToken }: { publicToken: string }) {
       });
 
       if (!res.ok || !res.body) {
-        const txt = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status}: ${txt || res.statusText}`);
+        throw new Error(await errorFrom(res));
       }
 
       const reader = res.body.getReader();
@@ -137,15 +170,20 @@ export function Playground({ publicToken }: { publicToken: string }) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: 520 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height }}>
       <div
         ref={scrollRef}
+        role="log"
+        aria-label="Conversation"
+        tabIndex={0}
         style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}
       >
-        {messages.length === 0 && (
-          <div style={{ color: 'var(--muted)', fontSize: 13, textAlign: 'center', marginTop: 80 }}>
-            Send a message to test your live setup.
+        {greeting ? (
+          <div style={{ maxWidth: '85%', fontSize: 14 }}>
+            <span className="bubble">{greeting}</span>
           </div>
+        ) : (
+          messages.length === 0 && <p className="muted text-sm">Send a message to see how your assistant answers.</p>
         )}
         {messages.map((m, i) => (
           <div
@@ -161,7 +199,7 @@ export function Playground({ publicToken }: { publicToken: string }) {
                 padding: '10px 12px',
                 borderRadius: 12,
                 background: m.role === 'user' ? 'var(--accent)' : 'var(--accent-soft)',
-                color: m.role === 'user' ? 'white' : 'var(--fg)',
+                color: m.role === 'user' ? 'var(--accent-fg)' : 'var(--fg)',
                 fontSize: 14,
                 whiteSpace: 'pre-wrap',
               }}
@@ -222,7 +260,7 @@ export function Playground({ publicToken }: { publicToken: string }) {
           </div>
         ))}
         {error && (
-          <div style={{ color: '#b91c1c', fontSize: 12, padding: 8 }}>Error: {error}</div>
+          <FormError>{error}</FormError>
         )}
       </div>
 
@@ -243,8 +281,8 @@ export function Playground({ publicToken }: { publicToken: string }) {
               send();
             }
           }}
-          placeholder="Ask anything…"
-          disabled={streaming}
+          aria-label="Your message"
+          placeholder={service === 'waking' ? 'Starting the chat service. This can take a minute…' : service === 'down' ? 'The chat service is not running' : 'Ask something…'}
         />
         {streaming ? (
           <Button
@@ -256,7 +294,7 @@ export function Playground({ publicToken }: { publicToken: string }) {
             Stop
           </Button>
         ) : (
-          <Button onClick={send} disabled={!input.trim()}>
+          <Button onClick={send} disabled={!input.trim() || service !== 'ready'}>
             Send
           </Button>
         )}

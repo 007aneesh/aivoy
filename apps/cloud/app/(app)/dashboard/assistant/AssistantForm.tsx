@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { Button, Field, Input, keepInput, Select, Textarea } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
+import { providerPlaceholder } from '@/lib/default-provider';
 import { saveAssistant } from './actions';
 
 export interface AssistantFormProps {
@@ -13,18 +15,22 @@ export interface AssistantFormProps {
     providerCredentialId: string | null;
     avatarUrl: string | null;
     theme: Record<string, unknown> | null;
+    knowledge: { collectionIds: string[]; mode: 'auto' | 'tool' } | null;
   } | null;
   providers: { id: string; label: string; provider: string; model: string }[];
+  /** The key the draft answers with, chosen or not. */
+  usedProviderId: string | null;
+  collections: { id: string; name: string; documents: number }[];
 }
 
-const PRESET_ACCENTS = ['#6d28d9', '#2563eb', '#059669', '#dc2626', '#d97706', '#0f172a'];
+const PRESET_ACCENTS = ['#1f3dff', '#6d28d9', '#059669', '#dc2626', '#d97706', '#0f172a'];
 
-export function AssistantForm({ initial, providers }: AssistantFormProps) {
+export function AssistantForm({ initial, providers, usedProviderId, collections }: AssistantFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
 
-  const themeAccent = (initial?.theme?.['accent'] as string | undefined) ?? '#6d28d9';
+  const themeAccent = (initial?.theme?.['accent'] as string | undefined) ?? '#1f3dff';
   const themeMode = (initial?.theme?.['mode'] as string | undefined) ?? 'auto';
   const themePosition = (initial?.theme?.['position'] as string | undefined) ?? 'bottom-right';
 
@@ -34,31 +40,30 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
     <form
       className="form-grid"
       style={{ padding: 16 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd) =>
         startTransition(async () => {
           setError(null);
           setSaved(false);
           try {
-            await saveAssistant(fd);
+            unwrap(await saveAssistant(fd));
             setSaved(true);
             setTimeout(() => setSaved(false), 2000);
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to save');
           }
-        })
-      }
+        }))}
     >
       <div className="form-2col">
         <Field label="Assistant name" hint="Shown in the chat header.">
           <Input name="name" required defaultValue={initial?.name ?? 'Aivoy'} />
         </Field>
-        <Field label="Active provider" hint="Which LLM credential answers messages.">
+        <Field label="AI model" hint="Which connected model answers.">
           <Select
             name="providerCredentialId"
             defaultValue={initial?.providerCredentialId ?? ''}
             disabled={providers.length === 0}
           >
-            <option value="">— select —</option>
+            <option value="">{initial?.providerCredentialId ? 'Automatic' : providerPlaceholder(providers, usedProviderId)}</option>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label} ({p.provider}/{p.model})
@@ -86,8 +91,8 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
       </Field>
 
       <Field
-        label="Suggested prompts"
-        hint="One per line. Up to 8. Shown as quick-tap chips in the empty state."
+        label="Suggested questions"
+        hint="One per line, up to 8. Visitors can tap one to start."
       >
         <Textarea
           name="suggestedPrompts"
@@ -98,8 +103,8 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
       </Field>
 
       <Field
-        label="System prompt (optional)"
-        hint="Appended to the auto-generated identity prompt. Use this to set tone, persona, or domain rules."
+        label="Instructions"
+        hint="What it should know, how it should talk and what it must never do. Write it as you would brief a new colleague."
       >
         <Textarea
           name="systemPrompt"
@@ -107,6 +112,36 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
           defaultValue={initial?.systemPrompt ?? ''}
         />
       </Field>
+
+      <h3 style={{ marginTop: 8, marginBottom: 4 }}>Knowledge</h3>
+      <p className="muted text-sm" style={{ marginTop: 0, marginBottom: 8 }}>
+        The assistant answers from these collections and shows visitors the sources it used: titles, and links for web pages.
+      </p>
+      {collections.length === 0 ? (
+        <p className="muted text-sm" style={{ marginBottom: 12 }}>
+          No collections yet. Create one on the <a href="/dashboard/knowledge">Knowledge page</a>.
+        </p>
+      ) : (
+        <div className="form-2col">
+          <fieldset style={{ border: 0, padding: 0, margin: '0 0 12px' }}>
+            <legend className="text-sm" style={{ padding: 0, marginBottom: 6 }}>Collections</legend>
+            {collections.map((c) => (
+              <label key={c.id} className="row" style={{ gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                <input type="checkbox" name="collectionIds" value={c.id} defaultChecked={initial?.knowledge?.collectionIds.includes(c.id) ?? false} />
+                <span>
+                  {c.name} <span className="muted text-sm">({c.documents} {c.documents === 1 ? 'document' : 'documents'})</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <Field label="When to search" hint="Automatic is more reliable and adds up to 4,000 input tokens to each message. The other option costs less when most messages need no documents.">
+            <Select name="knowledgeMode" defaultValue={initial?.knowledge?.mode ?? 'auto'}>
+              <option value="auto">Before every answer (automatic)</option>
+              <option value="tool">When the model decides to</option>
+            </Select>
+          </Field>
+        </div>
+      )}
 
       <h3 style={{ marginTop: 8, marginBottom: 4 }}>Theme</h3>
       <p className="muted text-sm" style={{ marginTop: 0, marginBottom: 8 }}>
@@ -127,7 +162,7 @@ export function AssistantForm({ initial, providers }: AssistantFormProps) {
               name="themeAccent"
               value={accent}
               onChange={(e) => setAccent(e.target.value)}
-              placeholder="#6d28d9"
+              placeholder="#1f3dff"
               pattern="^#[0-9a-fA-F]{6}$"
             />
           </div>

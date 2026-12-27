@@ -1,31 +1,32 @@
-import { eq, desc } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { requireTenant } from '@/lib/auth-gate';
-import { Badge, Button, Empty, PageHeader, Row, Section } from '@/components/ui';
+import type { Metadata } from 'next';
+import { authorize } from '@aivoy/core';
+import { ActionButton } from '@/components/ActionButton';
+import { ReadOnly } from '@/components/ReleaseBanner';
+import { Badge, Empty, PageHeader, Row, Section } from '@/components/ui';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import { listCredentials } from '@/lib/services';
 import { AddProviderForm } from './AddProviderForm';
 import { deleteProvider } from './actions';
 
+export const metadata: Metadata = { title: 'AI models' };
 export const dynamic = 'force-dynamic';
 
 export default async function ProvidersPage() {
-  const tenant = await requireTenant();
-
-  const rows = await db
-    .select()
-    .from(schema.providerCredentials)
-    .where(eq(schema.providerCredentials.tenantId, tenant.id))
-    .orderBy(desc(schema.providerCredentials.createdAt));
+  const { actor } = await requireSession();
+  const rows = await listCredentials(getContainer().db, actor);
+  const canManage = authorize(actor.role, 'credentials.manage');
 
   return (
     <div>
       <PageHeader
-        title="Providers"
-        description="LLM credentials. Keys are encrypted at rest with AES-256-GCM and never re-displayed."
+        title="AI models"
+        description="The accounts your assistant answers with. We encrypt each key and never show it again."
       />
 
-      <Section title="Configured providers">
+      <Section title="Connected">
         {rows.length === 0 ? (
-          <Empty>No providers yet — add one below.</Empty>
+          <Empty>Nothing connected yet. Add your first one below.</Empty>
         ) : (
           rows.map((p) => {
             const isGroqStyle = p.baseUrl?.includes('api.groq.com');
@@ -42,6 +43,12 @@ export default async function ProvidersPage() {
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
                     <Badge>{display}</Badge>{' '}
                     <code style={{ fontSize: 11 }}>{p.model}</code>
+                    {p.legacy && (
+                      <>
+                        {' '}
+                        <Badge tone="bad">legacy encryption: run aivoy secrets rewrap</Badge>
+                      </>
+                    )}
                     {p.baseUrl && (
                       <>
                         {' • '}
@@ -50,10 +57,11 @@ export default async function ProvidersPage() {
                     )}
                   </div>
                 </div>
-                <form action={deleteProvider}>
-                  <input type="hidden" name="id" value={p.id} />
-                  <Button variant="danger">Delete</Button>
-                </form>
+                {canManage && (
+                  <ActionButton action={deleteProvider} fields={{ id: p.id }} variant="danger" confirm="Delete this credential? This cannot be undone.">
+                    Delete
+                  </ActionButton>
+                )}
               </Row>
             );
           })
@@ -61,10 +69,12 @@ export default async function ProvidersPage() {
       </Section>
 
       <Section
-        title="Add provider"
-        description="OpenAI, Anthropic, and Gemini call their official endpoints. Grok and Groq are OpenAI-compatible — they reuse the OpenAI runner with a different base URL."
+        title="Connect another"
+        description="Anything that speaks the OpenAI API works too: choose OpenAI and enter its base URL."
       >
-        <AddProviderForm />
+        <ReadOnly when={!canManage} reason="only owners and admins manage credentials.">
+          <AddProviderForm />
+        </ReadOnly>
       </Section>
     </div>
   );

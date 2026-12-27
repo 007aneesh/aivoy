@@ -1,47 +1,12 @@
-/**
- * One-line JSON logger.
- *
- * Writes a single newline-terminated object to stdout/stderr — Vercel,
- * CloudWatch, Datadog, Loki, and most aggregators all parse this shape
- * without configuration. Structured fields beat string interpolation
- * because they're filterable downstream (`level=error tenant=…`).
- *
- * Avoid plain `console.log` from chat-path code: unstructured strings
- * get lost in production logs.
- */
+import type { LogFields } from '@aivoy/observability';
+import { getContainer } from './container';
 
-type Level = 'info' | 'warn' | 'error';
+export { newRequestId } from '@aivoy/observability';
 
-export interface LogFields {
-  [key: string]: unknown;
-}
-
-function emit(level: Level, message: string, fields?: LogFields) {
-  const line = JSON.stringify({
-    ts: new Date().toISOString(),
-    level,
-    msg: message,
-    ...fields,
-  });
-  if (level === 'error') {
-    console.error(line);
-  } else {
-    console.log(line);
-  }
-}
-
+/** Structured logger bound to the console container. Lines carry `service` and `role`. */
 export const log = {
-  info: (msg: string, fields?: LogFields) => emit('info', msg, fields),
-  warn: (msg: string, fields?: LogFields) => emit('warn', msg, fields),
-  error: (msg: string, fields?: LogFields) => emit('error', msg, fields),
+  debug: (msg: string, fields?: LogFields) => getContainer().logger.debug(msg, fields),
+  info: (msg: string, fields?: LogFields) => getContainer().logger.info(msg, fields),
+  warn: (msg: string, fields?: LogFields) => getContainer().logger.warn(msg, fields),
+  error: (msg: string, fields?: LogFields) => getContainer().logger.error(msg, fields),
 };
-
-/** Generate a short request id. Not crypto-secure — visibility / tracing only. */
-export function newRequestId(): string {
-  return (
-    'req_' +
-    Date.now().toString(36) +
-    '_' +
-    Math.random().toString(36).slice(2, 8)
-  );
-}

@@ -1,73 +1,61 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input, Select } from '@/components/ui';
+import { Button, Field, Input, keepInput, Select } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
+import { PROVIDERS, type ProviderId } from '@/lib/providers';
 import { createProvider } from './actions';
 
-const DEFAULTS: Record<string, { model: string; baseHint: string }> = {
-  openai: { model: 'gpt-4o-mini', baseHint: 'https://api.openai.com/v1' },
-  anthropic: { model: 'claude-sonnet-4-6', baseHint: 'https://api.anthropic.com/v1' },
-  gemini: { model: 'gemini-1.5-flash', baseHint: 'https://generativelanguage.googleapis.com/v1beta' },
-  grok: { model: 'grok-3-mini', baseHint: 'https://api.x.ai/v1' },
-  groq: { model: 'llama-3.3-70b-versatile', baseHint: 'https://api.groq.com/openai/v1' },
-};
-
 export function AddProviderForm() {
-  const [provider, setProvider] = useState<keyof typeof DEFAULTS>('openai');
-  const [model, setModel] = useState(DEFAULTS.openai!.model);
+  const [provider, setProvider] = useState<ProviderId>('openai');
+  const [model, setModel] = useState<string>(PROVIDERS.openai.model);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   return (
     <form
       style={{ padding: 16 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd, form) =>
         startTransition(async () => {
           setError(null);
           try {
-            await createProvider(fd);
-            (document.getElementById('add-provider-form') as HTMLFormElement | null)?.reset();
+            unwrap(await createProvider(fd));
+            form.reset();
             setProvider('openai');
-            setModel(DEFAULTS.openai!.model);
+            setModel(PROVIDERS.openai.model);
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to save');
           }
-        })
-      }
-      id="add-provider-form"
+        }))}
     >
       <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 12,
-        }}
+        className="form-2col"
       >
         <Field label="Provider">
           <Select
             name="provider"
             value={provider}
             onChange={(e) => {
-              const p = e.target.value as keyof typeof DEFAULTS;
+              const p = e.target.value as ProviderId;
               setProvider(p);
-              setModel(DEFAULTS[p]!.model);
+              setModel(PROVIDERS[p].model);
             }}
           >
-            <option value="openai">OpenAI</option>
-            <option value="anthropic">Anthropic</option>
-            <option value="gemini">Gemini</option>
-            <option value="grok">Grok (xAI)</option>
-            <option value="groq">Groq</option>
+            {Object.entries(PROVIDERS).map(([id, p]) => (
+              <option key={id} value={id}>
+                {p.name}
+              </option>
+            ))}
           </Select>
         </Field>
-        <Field label="Label" hint="Shown in the dashboard. e.g. 'Production'.">
+        <Field label="Label" hint="A name to recognize it by.">
           <Input name="label" required placeholder="Production" />
         </Field>
       </div>
-      <Field label="API key" hint="Stored encrypted at rest. We never re-display it.">
+      <Field label="API key" hint="We check it with the provider when you save.">
         <Input name="apiKey" required type="password" placeholder="sk-…" autoComplete="off" />
       </Field>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div className="form-2col">
         <Field label="Model">
           <Input
             name="model"
@@ -78,18 +66,18 @@ export function AddProviderForm() {
         </Field>
         <Field
           label="Base URL"
-          hint={`Optional. Defaults to ${DEFAULTS[provider]!.baseHint}.`}
+          hint={`Optional. Defaults to ${PROVIDERS[provider].baseHint}.`}
         >
           <Input name="baseUrl" placeholder="(default)" />
         </Field>
       </div>
 
       {error && (
-        <p style={{ color: '#b91c1c', fontSize: 12, marginBottom: 12 }}>{error}</p>
+        <p style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 12 }}>{error}</p>
       )}
 
       <Button type="submit" disabled={pending}>
-        {pending ? 'Saving…' : 'Add provider'}
+        {pending ? 'Checking the key…' : 'Connect'}
       </Button>
     </form>
   );

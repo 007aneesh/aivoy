@@ -6,9 +6,22 @@ export interface Card<T = unknown> {
   data: T;
 }
 
+/** A source behind a statement in an answer. */
+export interface Citation {
+  /** Counts from 1 within the message. */
+  number: number;
+  title: string;
+  headingPath: string[];
+  /** The web page it comes from, or null. */
+  url: string | null;
+  /** Where in the text it stands. */
+  offset: number;
+}
+
 export interface TextPart {
   kind: 'text';
   text: string;
+  citations?: Citation[];
 }
 
 export interface CardPart {

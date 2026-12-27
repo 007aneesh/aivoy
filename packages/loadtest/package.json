@@ -1,0 +1,23 @@
+{
+  "name": "@aivoy/loadtest",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "mock-llm": "tsx src/mock-llm.ts",
+    "seed": "tsx src/seed.ts"
+  },
+  "dependencies": {
+    "@aivoy/config": "workspace:*",
+    "@aivoy/db": "workspace:*",
+    "@aivoy/secrets": "workspace:*",
+    "drizzle-orm": "^0.36.4"
+  },
+  "devDependencies": {
+    "@aivoy/llm": "workspace:*",
+    "postgres": "^3.4.5",
+    "tsx": "^4"
+  }
+}

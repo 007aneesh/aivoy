@@ -1,48 +1,53 @@
-import { eq, desc, isNull, and } from 'drizzle-orm';
-import { db, schema } from '@/db';
-import { requireTenant } from '@/lib/auth-gate';
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { authorize } from '@aivoy/core';
+import { ActionButton } from '@/components/ActionButton';
 import { PageHeader, Section } from '@/components/ui';
+import { requireSession } from '@/lib/auth/session';
+import { getContainer } from '@/lib/container';
+import { setupState } from '@/lib/services';
+import { previewAction } from '../setup/actions';
 import { Playground } from './Playground';
 
+export const metadata: Metadata = { title: 'Playground' };
 export const dynamic = 'force-dynamic';
 
 export default async function PlaygroundPage() {
-  const tenant = await requireTenant();
-
-  // Use the most-recent active token for in-dashboard testing. The dashboard
-  // origin is automatically allowed via the token row (we set it below).
-  const [token] = await db
-    .select()
-    .from(schema.integrationTokens)
-    .where(
-      and(
-        eq(schema.integrationTokens.tenantId, tenant.id),
-        isNull(schema.integrationTokens.revokedAt),
-      ),
-    )
-    .orderBy(desc(schema.integrationTokens.createdAt))
-    .limit(1);
+  const { actor } = await requireSession();
+  if (!authorize(actor.role, 'playground.use')) return <PageHeader title="Playground" description="Your role cannot use the Playground. Ask an owner or admin for the editor role." />;
+  const { db, config } = getContainer();
+  const { draft, development, testKey } = await setupState(db, actor, new URL(config.app.publicUrl).origin);
+  const ready = development.version !== null && testKey !== null;
 
   return (
     <div>
-      <PageHeader
-        title="Playground"
-        description="Live test of /embed/v1/chat using your most recent active token."
-      />
-
-      {!token ? (
-        <Section title="No active token">
-          <div style={{ padding: 24, color: 'var(--muted)' }}>
-            Generate one in <a href="/dashboard/tokens">Tokens</a> first.
+      <PageHeader title="Playground" description="Chat with your assistant before your visitors do. Nothing here affects your live site." />
+      {!draft.model ? (
+        <div className="card stack">
+          <p>Your assistant needs an AI model before it can answer.</p>
+          <div>
+            <Link href="/dashboard/providers" className="btn btn-primary">
+              Connect an AI model
+            </Link>
           </div>
-        </Section>
+        </div>
       ) : (
-        <Section
-          title="Chat"
-          description={`Sending as ${token.label} • token ${token.publicToken.slice(0, 12)}…`}
-        >
-          <Playground publicToken={token.publicToken} />
-        </Section>
+        <>
+          {(!ready || development.unpublishedChanges) && (
+            <div className="callout row-between" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
+              <span>{ready ? 'You changed the assistant since this version. Update the Playground to try the changes.' : 'Load your assistant to start chatting.'}</span>
+              <ActionButton action={previewAction} variant="primary" pendingLabel="Updating…">
+                {ready ? 'Try my changes' : 'Start chatting'}
+              </ActionButton>
+            </div>
+          )}
+          {ready && (
+            // A new version starts a new chat, so old answers do not steer it.
+            <Section title={draft.persona.name} description={`Development, version ${development.version}`}>
+              <Playground key={development.versionId} publicToken={testKey.publicToken} greeting={draft.persona.greeting} />
+            </Section>
+          )}
+        </>
       )}
     </div>
   );

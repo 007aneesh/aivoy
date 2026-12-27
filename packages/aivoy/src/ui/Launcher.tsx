@@ -1,3 +1,6 @@
+import { ask } from './ask';
+import { Icon } from './icons';
+
 export function Launcher({
   name,
   avatarUrl,
@@ -16,15 +19,14 @@ export function Launcher({
       onClick={onClick}
       aria-label={`Open ${name}`}
     >
-      <span className="aivoy-launcher__halo" aria-hidden />
       {avatarUrl ? (
         <img src={avatarUrl} alt="" className="aivoy-launcher__avatar" />
       ) : (
         <span className="aivoy-launcher__sparkle" aria-hidden>
-          ✦
+          <Icon name="chat" size={18} />
         </span>
       )}
-      <span className="aivoy-launcher__label">Ask {name}</span>
+      <span className="aivoy-launcher__label">{ask(name)}</span>
     </button>
   );
 }

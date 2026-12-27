@@ -1,0 +1,205 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  check:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: aivoy
+          POSTGRES_PASSWORD: aivoy
+          POSTGRES_DB: aivoy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aivoy -d aivoy"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      # ADR 0002: the event bus tests run on Postgres and on Redis.
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://aivoy:aivoy@localhost:5432/aivoy
+      TEST_REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run typecheck test build
+
+      - name: Migrations apply with the CLI
+        env:
+          DATABASE_URL: postgres://aivoy:aivoy@localhost:5432/aivoy
+        run: |
+          pnpm aivoy migrate
+          pnpm aivoy migrate --status
+
+      - name: Schema matches committed migrations
+        env:
+          DATABASE_URL: postgres://aivoy:aivoy@localhost:5432/aivoy
+        run: |
+          pnpm --filter @aivoy/db generate
+          if [ -n "$(git status --porcelain packages/db/migrations)" ]; then
+            echo "::error::src/schema.ts changed without a migration. Run 'pnpm db:generate' and commit the result."
+            git status --porcelain packages/db/migrations
+            exit 1
+          fi
+
+  alerts:
+    name: Alert rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and unit-test the Prometheus rules
+        run: |
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" --entrypoint promtool prom/prometheus:v3.1.0 check config /rules/prometheus.example.yml
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" --entrypoint promtool prom/prometheus:v3.1.0 test rules /rules/aivoy-alerts.test.yml
+
+  loadtest:
+    name: Load test smoke
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: aivoy
+          POSTGRES_PASSWORD: aivoy
+          POSTGRES_DB: aivoy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aivoy -d aivoy"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://aivoy:aivoy@localhost:5432/aivoy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@aivoy/runtime
+      - run: pnpm aivoy migrate
+      # One minute at light load. The thresholds in k6/chat.js fail the job
+      # on a regression; docs/architecture/m3c-baseline.md has the numbers.
+      - name: k6 against the runtime with the mock model
+        run: |
+          export AIVOY_MASTER_KEY=$(openssl rand -base64 32)
+          DURATION=1m SESSION_RATE=10 MESSAGE_VUS=10 K6_SUMMARY=$PWD/k6-summary.json LOGS=$PWD/loadtest-logs packages/loadtest/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loadtest
+          path: |
+            k6-summary.json
+            loadtest-logs/
+          if-no-files-found: ignore
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: aivoy
+          POSTGRES_PASSWORD: aivoy
+          POSTGRES_DB: aivoy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aivoy -d aivoy"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: aivoy:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test every role
+        run: |
+          cat > ci.env <<ENV
+          DATABASE_URL=postgres://aivoy:aivoy@localhost:5432/aivoy
+          AIVOY_MASTER_KEY=$(openssl rand -base64 32)
+          NEXT_PUBLIC_APP_URL=http://localhost:3030
+          ENV
+          docker run --rm --network host --env-file ci.env aivoy:ci migrate
+          docker run --rm --network host --env-file ci.env aivoy:ci doctor
+          # Render's command names the entrypoint script itself: with or without the image's ENTRYPOINT.
+          docker run --rm --network host --env-file ci.env aivoy:ci aivoy-entrypoint doctor
+          docker run --rm --network host --env-file ci.env --entrypoint aivoy-entrypoint aivoy:ci doctor
+          docker run -d --name runtime --network host --env-file ci.env aivoy:ci runtime
+          for i in $(seq 1 30); do curl -sf localhost:3040/api/live && break; sleep 1; done
+          curl -sf localhost:3040/api/health | grep -q '"bus":"postgres"'
+          docker run -d --name console --network host --env-file ci.env aivoy:ci console
+          for i in $(seq 1 30); do curl -sf localhost:3030/api/live && break; sleep 1; done
+          curl -sf localhost:3030/api/health
+          # Without sign-in settings, people can create an account with a password.
+          curl -sf localhost:3030/sign-in | grep -q 'Create an account'
+          curl -sf -o /dev/null localhost:3030/embed/standalone.js
+          curl -sf -o /dev/null localhost:3030/embed/loader.js
+          # Other sites can load the widget but cannot frame the console.
+          for path in / /sign-in /dashboard; do curl -s -o /dev/null -D - "localhost:3030$path" | grep -i "frame-ancestors 'none'"; done
+          if curl -s -o /dev/null -D - localhost:3030/embed/loader.js | grep -i frame-ancestors; then exit 1; fi
+          # The console reaches the runtime, and answers the widget's config itself.
+          curl -sf localhost:3030/embed/v1/ready | grep -q '"ready":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3030/embed/v1/config)" = 401
+          docker run -d --name worker --network host --env-file ci.env aivoy:ci worker
+          for i in $(seq 1 30); do curl -sf localhost:3050/api/live && break; sleep 1; done
+          curl -sf localhost:3050/api/health
+          docker exec worker test -s /app/worker/parse-thread.mjs
+          for c in runtime console worker; do
+            for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] && break; sleep 2; done
+            [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] || { echo "::error::$c health check is not healthy"; exit 1; }
+          done
+          docker stop -t 30 runtime
+          docker logs runtime 2>&1 | grep -q '"msg":"container.stopped"'
+          docker stop -t 35 worker
+          docker logs worker 2>&1 | grep -q '"msg":"container.stopped"'
+          # Runtime and worker in one container: both answer, both stop cleanly, and one ending ends the other.
+          docker run -d --name services --network host --env-file ci.env aivoy:ci services
+          for p in 3040 3050; do
+            for i in $(seq 1 30); do curl -sf localhost:$p/api/health && break; sleep 1; done
+            curl -sf localhost:$p/api/health
+          done
+          docker stop -t 35 services
+          test "$(docker logs services 2>&1 | grep -c '"msg":"container.stopped"')" = 2
+          test "$(docker inspect -f '{{.State.ExitCode}}' services)" = 0
+          docker start services
+          for i in $(seq 1 30); do curl -sf localhost:3050/api/live && break; sleep 1; done
+          docker exec services pkill -9 -f worker.mjs
+          test "$(timeout 40 docker wait services)" = 1
+      - if: failure()
+        run: |
+          docker logs runtime || true
+          docker logs console || true
+          docker logs worker || true
+          docker logs services || true

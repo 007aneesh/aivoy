@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- Answers from the knowledge base show source numbers in the text and a list of sources below it, with links for web pages. Needs a v2 server (`citation` events).
+
+### Changed
+- New default look: a solid launcher, a plain header, square-cornered controls and drawn icons. The chat fills the screen on phones. Class names and CSS variables are the same, except for `.aivoy-launcher__halo`, `.aivoy-prompt__icon` and `.aivoy-panel__empty-avatar-wrap`, which are gone.
+- The default accent is `#1f3dff`. Pass `theme.accent` to keep `#7c3aed`.
+- Animations stop for visitors who ask their system for less motion.
+
+### Fixed
+- The message box has a label for screen readers.
+- A restored conversation skips message parts this version does not know, instead of showing them as a failed tool.
+
 ## [0.1.1]
 
 ### Fixed

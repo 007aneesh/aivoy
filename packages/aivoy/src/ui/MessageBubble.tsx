@@ -1,4 +1,6 @@
 import type { Message, ToolCallRecord } from '../core/types';
+import { CitedText, Sources } from './Citations';
+import { Icon } from './icons';
 import { CardRenderer } from './cards/CardRenderer';
 
 const TOOL_LABEL_OVERRIDES: Record<string, { running: string; error: string }> = {
@@ -21,7 +23,7 @@ function humanizeToolName(name: string, status: ToolCallRecord['status']): strin
   return status === 'error' ? `${pretty} failed` : `${pretty}…`;
 }
 
-export function MessageBubble({ message }: { message: Message }) {
+export function MessageBubble({ message, waking = false }: { message: Message; waking?: boolean }) {
   const isUser = message.role === 'user';
   // A finalized assistant turn with literally nothing to show happens when
   // the model terminated empty (rare Llama failure mode the cloud now
@@ -41,9 +43,9 @@ export function MessageBubble({ message }: { message: Message }) {
           if (part.kind === 'text') {
             return (
               <div key={i} className="aivoy-msg__text">
-                {part.text}
+                <CitedText text={part.text} citations={part.citations} />
                 {message.pending && i === message.parts.length - 1 && (
-                  <span className="aivoy-msg__caret" aria-hidden>▍</span>
+                  <span className="aivoy-msg__caret" aria-hidden />
                 )}
               </div>
             );
@@ -51,7 +53,7 @@ export function MessageBubble({ message }: { message: Message }) {
           if (part.kind === 'error') {
             return (
               <div key={i} className="aivoy-msg__error" role="status">
-                <span className="aivoy-msg__error-icon" aria-hidden>⚠</span>
+                <span className="aivoy-msg__error-icon"><Icon name="alert" /></span>
                 <span className="aivoy-msg__error-text">{part.error}</span>
               </div>
             );
@@ -62,10 +64,14 @@ export function MessageBubble({ message }: { message: Message }) {
             </div>
           );
         })}
+        <Sources parts={message.parts} />
         {message.pending && message.parts.length === 0 && (
           <div className="aivoy-msg__typing" aria-label="Thinking">
             <span /><span /><span />
           </div>
+        )}
+        {message.pending && message.parts.length === 0 && waking && (
+          <div className="aivoy-msg__waking" role="status">Waking up, this can take a minute. Your message will be sent.</div>
         )}
         {(() => {
           // Only surface tool chips while RUNNING (gives the user something
@@ -87,7 +93,7 @@ export function MessageBubble({ message }: { message: Message }) {
                   {tc.status === 'running' ? (
                     <span className="aivoy-tool__spinner" aria-hidden />
                   ) : (
-                    <span aria-hidden>⚠</span>
+                    <Icon name="alert" size={12} />
                   )}
                   <span>{humanizeToolName(tc.name, tc.status)}</span>
                 </div>

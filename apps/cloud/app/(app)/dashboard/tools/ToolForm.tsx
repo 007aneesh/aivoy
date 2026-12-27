@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { Button, Field, Input, keepInput, Select, Textarea } from '@/components/ui';
+import { unwrap } from '@/lib/action-result';
 import { createTool, updateTool } from './actions';
 
 const BUILT_IN_RENDER_AS = ['listingCards', 'productCards', 'link'] as const;
@@ -176,23 +177,24 @@ export function ToolForm({
   return (
     <form
       style={{ padding: 16 }}
-      action={(fd) =>
+      onSubmit={keepInput((fd, form) =>
         startTransition(async () => {
           setError(null);
           fd.set('renderAs', effectiveRenderAs);
           try {
             if (isEdit) {
               fd.set('id', initial.id);
-              await updateTool(fd);
+              unwrap(await updateTool(fd));
             } else {
-              await createTool(fd);
+              unwrap(await createTool(fd));
+              form.reset();
+              applyTemplate('blank');
             }
             onDone?.();
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to save');
           }
-        })
-      }
+        }))}
     >
       {!isEdit && (
         <Field
@@ -209,7 +211,7 @@ export function ToolForm({
         </Field>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div className="form-2col">
         <Field
           label="Name"
           hint="What the LLM calls. camelCase — letters, digits, underscores."

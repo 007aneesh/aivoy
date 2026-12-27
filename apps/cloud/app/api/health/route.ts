@@ -1,22 +1,28 @@
 import { NextResponse } from 'next/server';
-import { sql } from 'drizzle-orm';
-import { db } from '@/db';
+import { getContainer } from '@/lib/container';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+/**
+ * Readiness: 200 when every required dependency answers, 503 otherwise.
+ * Public response carries only statuses; failure details go to the log.
+ */
 export async function GET() {
-  const checks: Record<string, 'ok' | string> = {};
-
-  try {
-    await db.execute(sql`select 1`);
-    checks.db = 'ok';
-  } catch (e) {
-    checks.db = e instanceof Error ? e.message : 'error';
+  const container = getContainer();
+  const report = await container.health();
+  const failed = Object.entries(report.checks).filter(([, c]) => c.status === 'fail');
+  if (failed.length > 0) {
+    container.logger.warn('health.check_failed', {
+      status: report.status,
+      failed: Object.fromEntries(failed.map(([name, c]) => [name, c.error])),
+    });
   }
-
-  const allOk = Object.values(checks).every((v) => v === 'ok');
   return NextResponse.json(
-    { status: allOk ? 'ok' : 'degraded', checks },
-    { status: allOk ? 200 : 503 },
+    {
+      status: report.status,
+      checks: Object.fromEntries(Object.entries(report.checks).map(([name, c]) => [name, c.status])),
+    },
+    { status: report.status === 'down' ? 503 : 200, headers: { 'Cache-Control': 'no-store' } },
   );
 }
